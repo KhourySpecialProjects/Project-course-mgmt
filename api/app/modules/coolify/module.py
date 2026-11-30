@@ -23,16 +23,17 @@ from typing import Annotated, NoReturn
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.auth.dependencies import CurrentUser, require_user
+from app.auth.dependencies import CurrentSuperuser, CurrentUser, require_user
 from app.core.db import DbSession
 from app.core.http import ExternalServiceError
 from app.core.naming import best_match
 from app.credentials.service import get_system_credential, get_user_credential
 from app.credentials.spec import CredentialScope, CredentialSpec
 from app.modules.base import CreatedResource, TeamService, ToolModule, ToolStatus, status_for
-from app.modules.coolify import digitalocean, service
+from app.modules.coolify import apps, digitalocean, servers, service
 from app.modules.coolify.schemas import (
     ActionResult,
     ApiRequest,
@@ -139,6 +140,18 @@ def connect_team(team_id: int, user: CurrentUser, db: DbSession) -> AutoConnectR
     try:
         return service.connect_team(db, _team(db, team_id), user)
     except CoolifyError as err:
+        _raise(err)
+
+
+@router.post(
+    "/teams/{team_id}/apps", response_model=apps.AppCreated, status_code=status.HTTP_201_CREATED
+)
+def create_app(team_id: int, body: apps.AppSpec, db: DbSession) -> apps.AppCreated:
+    """Create (and deploy) an app in the team's Coolify. For a class activity, the
+    dashboard calls this once per team with the same form."""
+    try:
+        return apps.create_app(db, _team(db, team_id), body)
+    except Failure as err:
         _raise(err)
 
 
@@ -282,6 +295,101 @@ def start_job(
     return service.job_read(db, job)
 
 
+class LeftoverPick(BaseModel):
+    kind: str
+    id: str
+
+
+class LeftoversRemove(BaseModel):
+    items: list[LeftoverPick]
+
+
+@router.post(
+    "/teams/{team_id}/servers/{uuid}/leftovers/remove",
+    response_model=JobRead,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def remove_leftovers(
+    team_id: int,
+    uuid: str,
+    body: LeftoversRemove,
+    background: BackgroundTasks,
+    user: CurrentSuperuser,
+    db: DbSession,
+) -> JobRead:
+    """Remove leftovers picked from a scan (superusers). Each is checked again first."""
+    if not body.items:
+        raise HTTPException(status_code=400, detail="Pick something to remove.")
+    try:
+        job = service.start_job(
+            db,
+            _team(db, team_id),
+            uuid,
+            "leftovers_remove",
+            user,
+            {"items": [i.model_dump() for i in body.items]},
+        )
+    except Failure as err:
+        _raise(err)
+    background.add_task(service.run_job, job.id)
+    return service.job_read(db, job)
+
+
+class CleanupSettings(BaseModel):
+    # Coolify's own scheduled Docker cleanup also removes unused networks / volumes.
+    delete_unused_networks: bool
+    delete_unused_volumes: bool
+
+
+@router.put("/teams/{team_id}/servers/{uuid}/cleanup-settings", response_model=CleanupSettings)
+def set_cleanup_settings(
+    team_id: int, uuid: str, body: CleanupSettings, user: CurrentSuperuser, db: DbSession
+) -> CleanupSettings:
+    """Have Coolify's scheduled cleanup also remove unused networks (and volumes)."""
+    try:
+        client = service.client_for(db, _team(db, team_id))
+        saved = client.set_cleanup_settings(uuid, body.model_dump())
+    except Failure as err:
+        _raise(err)
+    return CleanupSettings(
+        delete_unused_networks=bool(
+            saved.get("delete_unused_networks", body.delete_unused_networks)
+        ),
+        delete_unused_volumes=bool(saved.get("delete_unused_volumes", body.delete_unused_volumes)),
+    )
+
+
+@router.get("/server-options", response_model=servers.ServerOptions)
+def server_options(user: CurrentSuperuser, db: DbSession) -> servers.ServerOptions:
+    """Regions and sizes (with prices) for a new team server, and the usual choice."""
+    try:
+        return servers.options(db, user)
+    except Failure as err:
+        _raise(err)
+
+
+@router.post(
+    "/teams/{team_id}/setup-server",
+    response_model=JobRead,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def setup_server(
+    team_id: int,
+    body: servers.ServerSetup,
+    background: BackgroundTasks,
+    user: CurrentSuperuser,
+    db: DbSession,
+) -> JobRead:
+    """Set up the team's server: Coolify team and token, SSH key, a new droplet (or an
+    existing server), added to Coolify, with DNS. Superusers; a droplet costs money."""
+    try:
+        job = servers.start(db, _team(db, team_id), body, user)
+    except Failure as err:
+        _raise(err)
+    background.add_task(servers.run, job.id)
+    return service.job_read(db, job)
+
+
 @router.get("/teams/{team_id}/jobs/{job_id}", response_model=JobRead)
 def get_job(team_id: int, job_id: int, db: DbSession) -> JobRead:
     try:
@@ -330,7 +438,8 @@ module = ToolModule(
             label="DigitalOcean API token",
             description=(
                 "Finds each team's DigitalOcean droplet, the server its Coolify team deploys "
-                "to. Only reads droplets; a token with just the droplet:read scope is enough."
+                "to (droplet:read is enough for that). To set up new team servers from the "
+                "workbench it also needs droplet:create, ssh_key:read, and ssh_key:create."
             ),
             scope=CredentialScope.USER,
             help_url="https://cloud.digitalocean.com/account/api/tokens",

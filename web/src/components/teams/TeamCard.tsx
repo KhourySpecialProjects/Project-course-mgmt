@@ -26,7 +26,6 @@ import {
 import { notifications } from "@mantine/notifications";
 import {
   IconActivity,
-  IconBrandGithub,
   IconDots,
   IconExternalLink,
   IconLink,
@@ -51,6 +50,7 @@ import { api } from "@/lib/api";
 import type { Team, TeamConnected, TeamLink, TeamService, TeamSummary } from "@/lib/types";
 import { teamHealth } from "@/modules/coolify/health";
 import { connectCoolifyInBackground } from "@/modules/coolify/parts";
+import { teamHref } from "@/lib/teamLinks";
 import { ToolIcon, teamPanelHref } from "@/modules/registry";
 
 type Dialog =
@@ -74,7 +74,8 @@ interface Props {
  * verdict, and its project repositories (the ones its Coolify apps deploy from).
  */
 export function TeamStatusLine({ team, summary }: { team: Team; summary: TeamSummary }) {
-  const panel = `/teams/${team.id}/coolify`;
+  const panel = teamHref(team.id, "coolify");
+  const apps = teamHref(team.id, "coolify", "apps");
   if (!summary.connected) {
     return (
       <Text size="xs" c="dimmed" mt="sm">
@@ -93,15 +94,13 @@ export function TeamStatusLine({ team, summary }: { team: Team; summary: TeamSum
     );
   }
   const h = teamHealth(summary);
-  const linked = team.links.find((l) => l.service_id === "github")?.url.toLowerCase() ?? "";
-  const repos = summary.repos.filter((r) => !linked.endsWith(r.toLowerCase()));
   return (
     <Group gap={6} mt="sm">
       {h.total > 0 && (
         <Tooltip label="Apps, databases, and services running in Coolify">
           <Badge
             component={Link}
-            href={panel}
+            href={apps}
             variant="dot"
             color={h.down ? "red" : h.up === h.total ? "teal" : "orange"}
             style={{ cursor: "pointer" }}
@@ -113,7 +112,7 @@ export function TeamStatusLine({ team, summary }: { team: Team; summary: TeamSum
       {h.urgent > 0 ? (
         <Badge
           component={Link}
-          href={panel}
+          href={apps}
           color="red"
           variant="light"
           style={{ cursor: "pointer" }}
@@ -123,7 +122,7 @@ export function TeamStatusLine({ team, summary }: { team: Team; summary: TeamSum
       ) : h.updates > 0 ? (
         <Badge
           component={Link}
-          href={panel}
+          href={apps}
           color="orange"
           variant="light"
           style={{ cursor: "pointer" }}
@@ -131,21 +130,6 @@ export function TeamStatusLine({ team, summary }: { team: Team; summary: TeamSum
           {h.updates} update{h.updates === 1 ? "" : "s"} available
         </Badge>
       ) : null}
-      {repos.map((r) => (
-        <Tooltip key={r} label="Project repository (deployed by Coolify)">
-          <Anchor
-            href={`https://github.com/${r}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            size="xs"
-          >
-            <Group gap={3} component="span">
-              <IconBrandGithub size={12} />
-              {r.split("/")[1]}
-            </Group>
-          </Anchor>
-        </Tooltip>
-      ))}
     </Group>
   );
 }
@@ -250,7 +234,13 @@ export function TeamCard({ team, services, summary, onChange, onDeleted }: Props
           </Anchor>
           {team.members.length > 0 && (
             <Tooltip label={team.members.map((m) => m.name).join(", ")} multiline maw={280}>
-              <Avatar.Group spacing="xs">
+              <Avatar.Group
+                spacing="xs"
+                renderRoot={(props) => (
+                  <Link href={teamHref(team.id, "overview", "students")} {...props} />
+                )}
+                style={{ textDecoration: "none" }}
+              >
                 {team.members.slice(0, 4).map((m) => (
                   <Avatar key={m.id} size="sm" radius="xl" color="initials" name={m.name} />
                 ))}
@@ -272,7 +262,7 @@ export function TeamCard({ team, services, summary, onChange, onDeleted }: Props
           <Menu.Dropdown>
             <Menu.Item
               component={Link}
-              href={`/teams/${team.id}/updates`}
+              href={teamHref(team.id, "updates")}
               leftSection={<IconActivity size={14} />}
             >
               Updates (GitHub &amp; Linear)

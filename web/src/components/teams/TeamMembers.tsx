@@ -26,13 +26,14 @@ import {
   IconClipboardList,
   IconPencil,
   IconPlus,
+  IconSearch,
   IconTrash,
   IconX,
 } from "@tabler/icons-react";
 import { Fragment, useState } from "react";
 
 import { api } from "@/lib/api";
-import type { MembersPasted, Team, TeamMember } from "@/lib/types";
+import type { MembersPasted, StudentsFound, Team, TeamMember } from "@/lib/types";
 
 const errorMessage = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -44,6 +45,7 @@ export function TeamMembers({ team, onChange }: { team: Team; onChange: (team: T
   const [draft, setDraft] = useState<Draft>(EMPTY);
   const [busy, setBusy] = useState(false);
   const [pasting, setPasting] = useState(false);
+  const [finding, setFinding] = useState(false);
   const base = `/teams/${team.id}/members`;
 
   function startEdit(m: TeamMember | null) {
@@ -128,8 +130,31 @@ export function TeamMembers({ team, onChange }: { team: Team; onChange: (team: T
     </Table.Tr>
   );
 
+  // From the team's Linear, Coolify, and GitHub; only adds or fills in.
+  async function findStudents() {
+    setFinding(true);
+    try {
+      const found = await api.post<StudentsFound>(`/teams/${team.id}/members/find`);
+      onChange(found.team);
+      notifications.show({
+        color: found.changes.length ? "teal" : "gray",
+        message: found.changes.length
+          ? found.changes.join(" · ")
+          : "Everyone the services know about is already here.",
+      });
+    } catch (err) {
+      notifications.show({
+        color: "red",
+        title: "Couldn't look for students",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setFinding(false);
+    }
+  }
+
   return (
-    <Stack gap="sm">
+    <Stack gap="sm" id="students" style={{ scrollMarginTop: 80 }}>
       <Group justify="space-between">
         <Text fw={600}>
           Students{" "}
@@ -138,6 +163,15 @@ export function TeamMembers({ team, onChange }: { team: Team; onChange: (team: T
           </Text>
         </Text>
         <Group gap="xs">
+          <Button
+            size="xs"
+            variant="default"
+            leftSection={<IconSearch size={14} />}
+            loading={finding}
+            onClick={findStudents}
+          >
+            Find students
+          </Button>
           <Button
             size="xs"
             variant="default"
@@ -154,8 +188,9 @@ export function TeamMembers({ team, onChange }: { team: Team; onChange: (team: T
 
       {team.members.length === 0 && editing !== "new" ? (
         <Text size="sm" c="dimmed">
-          No students yet. Add them one at a time, or paste a list (one per line: name, email,
-          GitHub username).
+          No students yet. Find students fills them in from the team&apos;s Linear, Coolify, and
+          GitHub (the dashboard also does this by itself), or add them one at a time or paste a list
+          (one per line: name, email, GitHub username).
         </Text>
       ) : (
         <Table.ScrollContainer minWidth={640}>

@@ -341,6 +341,32 @@ echo "WBJSON:" . json_encode(['token' => $token->plainTextToken]) . "\n";
 """
 
 
+CREATE_TEAM_PHP = r"""
+$team = \App\Models\Team::where('name', $in['name'])->first();
+if (! $team) {
+    $team = \App\Models\Team::create([
+        'name' => $in['name'], 'description' => $in['description'], 'personal_team' => false,
+    ]);
+}
+$owner = \App\Models\User::find($in['owner_id']);
+if ($owner && ! $team->members()->where('users.id', $owner->id)->exists()) {
+    $team->members()->attach($owner->id, ['role' => 'owner']);
+}
+echo "WBJSON:" . json_encode(['id' => $team->id, 'name' => $team->name]) . "\n";
+"""
+
+
+def create_coolify_team(
+    shell: Shell, container: str, *, name: str, description: str, owner_id: int
+) -> dict[str, Any]:
+    """Make a Coolify team (or find the one with this name), owned by ``owner_id``."""
+    data = {"name": name, "description": description, "owner_id": owner_id}
+    result = run_coolify_php(shell, container, CREATE_TEAM_PHP, data)
+    if not isinstance(result, dict) or "id" not in result:
+        raise ExternalServiceError("Coolify didn't create the team.")
+    return result
+
+
 def coolify_teams(shell: Shell, container: str) -> list[dict[str, Any]]:
     teams = run_coolify_php(shell, container, COOLIFY_TEAMS_PHP)
     return [t for t in teams if isinstance(t, dict)] if isinstance(teams, list) else []

@@ -1,11 +1,12 @@
 # Teams
 
-The **Teams** section of the dashboard has one card per student project team. Each card holds the team's links: its GitHub repository, Linear team, and Coolify server, plus anything else the team uses (a Figma file, a Slack channel, a docs site, ...).
+The **Teams** section of the dashboard has one card per student project team. Each card holds the team's links: its GitHub repository, Linear team, Coolify server, and RepoPulse page, plus anything else the team uses (a Figma file, a Slack channel, a docs site, ...).
 
 ```
 ┌──────────────────────────────────────────────┐
 │ Before Dawn                              ⋯   │
-│ [GitHub ↗] [Linear +] [Coolify ↗] [Figma ↗]  │
+│ [GitHub ↗] [Linear +] [Coolify ↗]            │
+│ [RepoPulse ↗] [Figma ↗]                      │
 └──────────────────────────────────────────────┘
 ```
 
@@ -24,14 +25,15 @@ Something already linked to a different team is shown with a warning and not fil
 
 ## The team cards
 
-- **Solid button (↗):** opens the link in a new tab. Hover over it to see what it points to, e.g. `KhourySpecialProjects/BeforeDawnArchitecturePatterns` or `BeforeDawn · 167.99.6.42`. The **Coolify** button opens the team's [Coolify panel](#the-team-coolify-panel) instead.
-- **Dashed button (+):** the team doesn't have one yet. Click it to create (GitHub, Linear) or find (Coolify) it. The dialog explains what will happen, and you can paste a link to an existing one instead.
+- **Solid button (↗):** opens the link in a new tab. Hover over it to see what it points to, e.g. `KhourySpecialProjects/ssa-portal` (the team's **project**, the repository its Coolify apps deploy from) or `BeforeDawn · 167.99.6.42`. The **Coolify** button opens the Coolify tab of the team's page instead.
+- **Everything else on a card opens the team's page at the matching place:** its name opens the page, its students' initials open its students, and its status badges ("2/2 running", "1 update available") open its Coolify tab at its apps. Links into the page look like `/teams/<id>?tab=coolify&focus=apps`; `tab` is `overview`, `updates`, or `coolify`, and `focus` scrolls to `students`, `github`, `linear`, `servers`, or `apps`.
+- **Dashed button (+):** the team doesn't have one yet. Click it to create (GitHub, Linear) or find (Coolify, RepoPulse) it. The dialog explains what will happen, and you can paste a link to an existing one instead.
 - **⋯ menu:**
   - *Open Coolify panel*: see below.
-  - *Find links* links everything that already exists for the team, in every service, without creating anything. Use it for teams added before their repo/team/server existed.
+  - *Find links* links everything that already exists for the team, in every service, without creating anything. Use it for teams added before their repo/team/server existed. The dashboard also does this **by itself for every team when it opens** (at most every ten minutes, quietly: the cards just update), so a repo or Linear team the students make later shows up without anyone clicking.
   - *Rename*, *Add link* (any other service), *Edit links* (change or remove links), and *Delete team*.
 
-Any logged-in user can add, rename, and delete teams. Deleting a team, or removing a link, only changes the workbench. **Nothing is ever deleted in GitHub, Linear, Coolify, or DigitalOcean.**
+Any logged-in user can add, rename, and delete teams. Deleting a team, or removing a link, only changes the workbench. **Nothing is ever deleted in GitHub, Linear, Coolify, DigitalOcean, or RepoPulse.**
 
 ## What each button does
 
@@ -39,9 +41,16 @@ Each one acts **as you**, with your own API keys. If a key is missing, the dialo
 
 | Button | Links to | Creates, if missing | Needs |
 | ------ | -------- | ------------------- | ----- |
-| **GitHub** | The team's repository in the course organization. | A **private repository** named after the team (*Team Alpha* → `team-alpha`), with a README so it isn't empty. | Your *GitHub personal access token*, and the *GitHub organization* (shared, set once by a superuser). To create repos, your token needs admin rights on the organization; a fine-grained token needs the organization as resource owner with **Administration: read and write**. |
+| **GitHub** | The team's project repository: the one its Coolify apps deploy from, or else the organization's repo named after the team. | A **private repository** named after the team (*Team Alpha* → `team-alpha`), with a README so it isn't empty. | Your *GitHub personal access token*, and the *GitHub organization* (shared, set once by a superuser). To create repos, your token needs admin rights on the organization; a fine-grained token needs the organization as resource owner with **Administration: read and write**. |
 | **Linear** | The team's Linear team. | A **Linear team** with the same name. Linear picks its short key (the `TEA` in `TEA-12`). | Your *Linear personal API key*. |
 | **Coolify** | The course's Coolify dashboard, noting the team's server (its DigitalOcean droplet and IP address). | Nothing. Servers cost money, so the workbench only finds them. | Your *DigitalOcean API token* (read access to droplets is enough), and the *Coolify dashboard address* (shared, e.g. `https://coolify.cs4535.cloud`). |
+| **RepoPulse** | The team's repository page in the course's RepoPulse (health, contributors, commit quality, pull requests). | Nothing. Repositories are added in RepoPulse. | Your *RepoPulse email* and *RepoPulse password*, and the *RepoPulse address* (shared, e.g. `https://repopulse.cs4535.cloud`). |
+
+### Private Linear teams
+
+Student teams are usually **private** in Linear, and Linear only shows a private team's issues to its members; no API key gets around that. So when the workbench links a team's Linear team (*Find links*, **Add team**, the card's button, or the dashboard's automatic check) and it's private and you're not in it, the workbench **joins it for you**, with your own key, as a regular member. Nothing else changes in Linear. Just typing a name in the **Add team** form never joins anything.
+
+It also finds private teams you're not in (so the Linear button links the existing team rather than creating a duplicate). The dashboard's automatic check also joins private teams that were linked before you could join them. If joining isn't possible (Linear allows it for workspace admins, and the key needs write access), its updates say *"… is a private Linear team and you're not a member"* with a **Join team in Linear** button, and **Team activity** (`/activity`) has **Join N private Linear teams** to join them all at once.
 
 ### Coolify and DigitalOcean
 
@@ -51,9 +60,21 @@ The workbench finds a team's droplet in DigitalOcean by its name or a tag, and l
 
 Creating the team in Coolify isn't possible from the workbench: Coolify's API has no way to create teams.
 
+If Coolify says it **refused this workbench's internet address**, add the address the message names to **Settings → Advanced → API and MCP → Allowed IPs**. A workbench running on a laptop gets a new address on each network (home, campus), so each one has to be allowed, or run the workbench on a server with a fixed address.
+
+### RepoPulse
+
+RepoPulse has no API keys, so the workbench signs in to it with your RepoPulse email and password (stored encrypted, like any key) and only reads. To find a team's page it looks for, in order:
+
+1. a repository its **Coolify apps deploy from** (its project), then the **GitHub repository on its card**, matched by GitHub address;
+2. a RepoPulse **collection** named after the team;
+3. a RepoPulse **repository** named after the team.
+
+If none matches, add the team's repository in RepoPulse, then use *Find links*, or paste the RepoPulse page with *Add link*.
+
 ## The team Coolify panel
 
-Each team has a page (`/teams/<id>/coolify`, from the card's Coolify button or *⋯ → Open Coolify panel*) for doing in Coolify what you'd otherwise do there or through Coolify's MCP, without switching teams.
+Each team's page has a **Coolify** tab (`/teams/<id>?tab=coolify`, from the card's Coolify button or *⋯ → Open Coolify panel*; the old `/teams/<id>/coolify` still works) for doing in Coolify what you'd otherwise do there or through Coolify's MCP, without switching teams.
 
 **Connecting a team (automatic).** Coolify API tokens only see their own team, so each team needs its own token, and Coolify's API has no way to create tokens. The workbench makes them itself:
 
@@ -74,6 +95,32 @@ If a team can't be matched, or you'd rather not use an admin token, paste a toke
 | Anything else | **Advanced: Coolify API** at the bottom of the panel calls any route of the team's Coolify API with its token, the same routes Coolify's MCP uses: backups, rollbacks, scheduled tasks, domains, and so on, with examples that fill in the team's real ids. Reading is open to any logged-in user; anything other than GET needs a superuser and asks first. |
 | Servers | **Auto image scans** on/off (Coolify then scans after each deploy and daily). **Check for updates** and **Install security updates** (or all updates) for the server's system packages. **Scan containers now** runs Grype, the scanner Coolify uses, on every running image. **Docker cleanup** frees disk space. |
 
+### New app (one team, or a whole class activity)
+
+**New app** (on a team's Coolify tab for that team, or on the dashboard's Teams header with every Coolify-connected team ticked) asks for everything Coolify needs once: app name, repository (each team's **project**, the **repo on each card**, or **another repo**, e.g. `https://github.com/org/{team}-activity`), branch, build pack (Nixpacks, Railpack, Dockerfile, Docker Compose, static), port, domain (e.g. `https://{team}-act3.cs4535.cloud`), environment variables and build variables (`NAME=value` lines), and, under *Project and environment*, the Coolify project (default *Class activities*) and environment. `{team}` becomes each team's name in lower case with hyphens. Then, for each team in turn (each with its own result):
+
+1. the project and environment are found or created in the team's Coolify, and the app goes on the team's server;
+2. the app is created **through the team's GitHub App** in Coolify when that can read the repository (so private repos work), otherwise as a public repository (with a note);
+3. the variables are set (build variables only at build time), a **DNS record** is added for the domain when [DNS](#dns) is set up, and it's **deployed** (untick *Deploy right away* to skip that).
+
+Running it again for a team that already has an app with that name and repository doesn't make a second one.
+
+### Setting up a team's server
+
+**Set up server** (superusers; *Add a server* when the team already has one) does a whole new team server in one go, as a background job whose log the dialog shows:
+
+1. the team's **Coolify team**: found on the course Coolify, or **created** there (named like the others, e.g. *Nimbus Practicum Team*, owned by Coolify's admin), and the team's own token, the same way [team tokens](#the-team-coolify-panel) are made;
+2. an **SSH key** in that Coolify team: an existing server key, or a new ed25519 key the workbench makes and gives to Coolify;
+3. a **DigitalOcean droplet** (region and size default to what the other team servers use, and the button shows the **monthly price**), Ubuntu with that key, monitoring on, tagged `course-workbench` and the team; or, with *A server that's already running*, its address, SSH port and user (and whether it's behind a **Cloudflare Tunnel**, whose hostname is then the address);
+4. the server **added to the team's Coolify**, which validates it and installs Docker and its proxy;
+5. a **DNS name** (`<team>.cs4535.cloud`, when DNS is set up) and the team card's Coolify link.
+
+Anything that already exists is reused, so running it again after a problem picks up where it stopped. A team that already has a server is refused unless it's *Add a server*, so nobody pays for a second droplet by accident. Your DigitalOcean token needs **droplet:create, ssh_key:read, ssh_key:create** (and droplet:read) for this.
+
+### Leftovers
+
+*Find leftovers* (a server's ⋯ menu on the Coolify tab) scans the server over SSH, only reading, for what's taking space or clutter: **unused Docker networks**, **stopped containers and compose stacks** that aren't Coolify apps, **unused volumes**, and anything **Dokploy** left behind (its containers, swarm services, networks, volumes, and `/etc/dokploy`), plus Docker's disk use. Suggested items are ticked; anything that belongs to a Coolify app or service that still exists never is, and volumes (which may hold data) never are. Superusers can **Remove selected**: each item is checked again on the server first, so nothing the scan didn't find is ever removed. *Also remove unused networks in Coolify's daily cleanup* turns that on in Coolify's own scheduled cleanup. If Dokploy left Docker swarm mode on, the scan says so and how to turn it off.
+
 Server updates and *Scan containers now* aren't available through Coolify's API, so the workbench logs in to the team's server over SSH **with the key Coolify keeps for it**. The key is read through the team's token (which is why that needs read:sensitive) and never stored. These run in the background and the page follows their progress. Only apt-based servers (Ubuntu/Debian) can be updated. If Docker is updated, the team's containers restart briefly. **Servers are never rebooted automatically**; the panel shows when one needs a reboot.
 
 ## Students and the team page
@@ -86,17 +133,20 @@ Click a team's name (on its card) to open **its page**, `/teams/<id>`, with thre
 
 **Students** have a name (required), email, GitHub username, and an optional role (e.g. "PM"). Add them one at a time, or **Paste a list**: one student per line, in the order *name, email, GitHub username, role*, separated by commas or tabs, so columns copied from a spreadsheet paste straight in. Emails, `@usernames`, and github.com links are recognized wherever they are. The same email or GitHub username can't be on a team twice; skipped lines are listed with the reason. The **Add team** form takes the same list. Team cards show students' initials.
 
+**Students fill in by themselves.** The dashboard's automatic check (when it opens, at most every ten minutes), and **Find students** on a team's Students section, add each team's students from what the services know: the members of its **Linear** team (names and emails; workspace admins are staff), its **Coolify** team, and the **contributors to its project repository** on GitHub, matched to those people by their commit email or name (or a Northeastern-style `last.first` username, or a GitHub username that contains their name), which fills in GitHub usernames. Staff (the workbench's users, Linear admins, and anyone on most teams) and bots or AI assistants (e.g. Claude, dependabot) are left out. It only adds students or fills in missing details: nobody is removed, and nothing typed by hand is changed.
+
 A student's GitHub username ties their commits and pull requests to them: the Updates page's **By student** table shows each one's last commit, recent commits, and open pull requests, and names anyone committing who isn't on the list.
 
 ## Needs attention
 
-The top of the dashboard lists what's broken or urgent across every connected team, most urgent first, each linking to the team's Coolify panel:
+The bottom of the dashboard, under Teams and Tools, lists what's broken or urgent across every connected team, most urgent first, each linking to the team's Coolify panel:
 
 - **Urgent:** a production app that's stopped; an app Coolify marks *Update now* or that has a **known-exploited** vulnerability (CISA KEV); a server that isn't reachable.
 - **Check:** other stopped or unhealthy apps; a server with security updates waiting (from its last update check) or needing a reboot.
 - **Setup:** a team that isn't connected to Coolify, or whose Coolify can't be read.
+- From the last [weekly upkeep](#weekly-upkeep): databases without recent working backups, and people with access who aren't on the roster.
 
-Each team card also shows a status line: how many of its apps are running, the worst security verdict, and links to its **project repositories** (the ones its Coolify apps deploy from).
+Each line opens the team's page at the right place. Each team card also shows a status line: how many of its apps are running and the worst security verdict.
 
 These come from one read of every team's Coolify (`GET /api/tools/coolify/summary`), done in parallel and kept for a minute so the dashboard stays fast.
 
@@ -118,6 +168,24 @@ Change either key on the tool's page (**Tools → GitHub / Linear → API keys �
 
 **Tools → Coolify** shows every connected team at once: all deployed apps, most urgent first, with their security verdict and what to do (with **Redeploy** for *Update now* / *Update available*), and every team server with its system-update status (with **Check** and **Install security updates**, and **Check all servers for updates** to look on every server at once; checking never installs anything). Teams without a Coolify token are listed with a link to connect them.
 
+### Weekly upkeep
+
+The Security page's **Weekly upkeep** card (superusers change it) runs, on the day and hour you pick (Eastern time), or now with **Run now**, for every team:
+
+- **Servers:** an update check (counts of updates and security updates, and whether a reboot is needed). It only installs security updates if *Install security updates* is on (off by default; never reboots), and runs Coolify's Docker cleanup if that's on.
+- **Backups:** every database should have a scheduled backup whose last run worked and is less than eight days old.
+- **Access:** people in the team's Coolify team, Linear team, or (as outside collaborators) its GitHub project repository who aren't on its roster and aren't staff.
+
+Results show under *Recent runs* (click one), on the dashboard's Needs attention, and in the report. It runs in the API process (`UPKEEP_SCHEDULER`, on by default), with the keys of the superuser who last saved its settings; a database claim makes sure only one API process runs each week's checks.
+
+## DNS
+
+The course domain's DNS (`cs4535.cloud`) is hosted at **DreamHost**. **Tools → DNS** lists its records, and superusers can add (name, type, value) and remove them; DreamHost can't edit a record, so change one by removing it and adding the new one. New apps' domains and new team servers get an A record automatically, but only for names that have no record yet: the workbench never changes or removes a record by itself. It needs the *DreamHost API key* (panel.dreamhost.com → Advanced → API, with `dns-list_records`, `dns-add_record`, and `dns-remove_record`) and the *Course domain*, both in System settings.
+
+## Report
+
+**Report** (sidebar) has **Run tool checks**, a live, read-only test of each integration with your keys (GitHub, including whether it can read private repos; Linear; Coolify's API and its **MCP** endpoint; DigitalOcean; RepoPulse; DNS), and **Write report**, a Markdown write-up of the whole course for professors: the tool checks, the last weekly upkeep, and for every team its students, links, apps and servers, GitHub activity, Linear progress, and upkeep findings. **Copy** or **Download .md** to share it.
+
 ## How names are matched
 
 Case, spaces, and punctuation never matter, so *Before Dawn*, `before-dawn`, and `BeforeDawn` are the same name. For each service, the workbench picks, in order:
@@ -135,7 +203,7 @@ Each button also looks before creating, so clicking it after setting things up b
 There are two ways:
 
 1. **From the dashboard, for one team:** use *⋯ → Add link* with any name and address. These links don't create anything; they're shortcuts.
-2. **In code, for every team:** any tool module can declare a `team_service`, with a `find` function, a `create` function, or both. Its button then appears on every team card, it's searched when adding a team, and it joins *Find links*. See [Adding a tool module → A button on every team card](adding-a-tool-module.md#step-5-optional-a-button-on-every-team-card).
+2. **In code, for every team:** any tool module can declare a `team_service`, with a `find` function (optionally `find_for_team`), a `create` function, or both. Its button then appears on every team card, it's searched when adding a team, and it joins *Find links*. See [Adding a tool module → A button on every team card](adding-a-tool-module.md#step-5-optional-a-button-on-every-team-card).
 
 ## How it works
 
@@ -146,7 +214,7 @@ There are two ways:
 | Logic: lookup, *Find links*, creating things | [`api/app/teams/service.py`](../api/app/teams/service.py) |
 | Name matching | [`api/app/core/naming.py`](../api/app/core/naming.py) |
 | The `TeamService` contract a module implements | [`api/app/modules/base.py`](../api/app/modules/base.py) |
-| GitHub / Linear / DigitalOcean API calls | `api/app/modules/github/client.py`, `linear/client.py`, `coolify/digitalocean.py` |
+| GitHub / Linear / DigitalOcean / RepoPulse API calls | `api/app/modules/github/client.py`, `linear/client.py`, `coolify/digitalocean.py`, `repopulse/client.py` |
 | Dashboard section, card, and dialogs | [`web/src/components/teams/`](../web/src/components/teams/) |
 
 - A link with a `service_id` (`"github"`, ...) belongs to a built-in service; a team can have at most one per service. Its `label` says what it points to. A link with no `service_id` is a custom link; a team can have any number.
@@ -167,4 +235,14 @@ There are two ways:
 | `DELETE /api/teams/{id}/links/{link_id}` | Remove a link |
 | `GET /api/teams/services` | The services that put a button on team cards, whether each can create things, and whether you have the keys for each |
 | `POST /api/teams/{id}/connect` | *Find links*: link whatever already exists in each service. Creates nothing. |
+| `POST /api/teams/{id}/members/find` | Fill in the team's students from its Linear, Coolify, and GitHub. Only adds or fills in. |
+| `POST /api/tools/coolify/teams/{id}/apps` | New app (one team; the dashboard calls it once per team for a class activity) |
+| `GET /api/tools/coolify/server-options` | Regions and sizes (with prices) for a new team server (superusers) |
+| `POST /api/tools/coolify/teams/{id}/setup-server` | Set up the team's server (background job; superusers) |
+| `POST /api/tools/coolify/teams/{id}/servers/{uuid}/jobs` `{"kind": "leftovers_scan"}` | Find leftovers (background job) |
+| `POST /api/tools/coolify/teams/{id}/servers/{uuid}/leftovers/remove` | Remove picked leftovers (superusers) |
+| `GET/POST /api/tools/dns/records`, `POST /api/tools/dns/records/remove` | DNS records (changes: superusers) |
+| `GET/PUT /api/upkeep`, `POST /api/upkeep/run`, `GET /api/upkeep/runs/{id}`, `GET /api/upkeep/latest` | Weekly upkeep (changes: superusers) |
+| `GET /api/reports/checks`, `GET /api/reports/course` | Tool checks and the course report |
+| `POST /api/teams/sync` | *Find links* for every team, and each service's follow-up for existing links (joining private Linear teams). The dashboard calls it when it opens; it runs at most every ten minutes per user. Creates nothing. |
 | `POST /api/teams/{id}/services/{service_id}` | The dashed button: create (or find) the team's repo/team/server and link it |

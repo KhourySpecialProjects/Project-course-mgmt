@@ -6,15 +6,22 @@ The workbench talks to outside services (GitHub, Linear, Anthropic, …), and ea
 
 | Scope | Who manages it | Where in the app | Example | Why this scope |
 | ----- | -------------- | ---------------- | ------- | -------------- |
-| **Personal** (`user`) | Each user, for themselves | Account → **API keys** tab. Superusers: Admin → **System settings**, under *Your API keys* | GitHub personal access token, Linear personal API key, DigitalOcean API token | Actions in GitHub/Linear/DigitalOcean happen *as that person*, with their permissions, and show up under their name. |
-| **System-wide** (`system`) | Superusers | Admin → **System settings**, under *Shared API keys* | Anthropic API key, Coolify dashboard address, GitHub organization | One value the app itself uses, shared by every user. |
+| **Personal** (`user`) | Each user, for themselves | Account → **API keys** tab. Superusers: Admin → **System settings**, under *Your API keys* | GitHub personal access token, Linear personal API key, DigitalOcean API token, RepoPulse login | Actions in GitHub/Linear/DigitalOcean happen *as that person*, with their permissions, and show up under their name. |
+| **System-wide** (`system`) | Superusers | Admin → **System settings**, under *Shared API keys* | Anthropic API key, Coolify dashboard address, GitHub organization, RepoPulse address, DreamHost API key and course domain (DNS) | One value the app itself uses, shared by every user. |
 | **Team** (`team`) | Any logged-in user | The team's page (e.g. its Coolify panel) | A team's Coolify API token | The outside service only issues keys per team (Coolify tokens see only their own Coolify team). |
 
-Each tool's page (GitHub, Linear, Coolify) also has an **API keys** section with just that tool's keys, to add, replace, or remove them right there, including after the tool says *Configured*.
+Each tool's page (GitHub, Linear, Coolify, RepoPulse) also has an **API keys** section with just that tool's keys, to add, replace, or remove them right there, including after the tool says *Configured*.
 
 User menu → *API keys* goes to the right place for whoever is signed in. Superusers see every key they can manage on one page, System settings, and don't get an API keys tab on their Account page.
 
 Personal keys are private: other users, including superusers, can't see or use them. System keys are visible only to superusers in the admin portal.
+
+**What each outside key needs:**
+
+- **GitHub** (fine-grained token): resource owner = the course organization, *All repositories*, and at least **Contents, Pull requests, Issues: read**. A token with no repository permissions can only read public repos (GitHub saves it as *Public repositories* whatever you pick).
+- **Linear** (personal API key): made while in the course's workspace (Settings → Security & access → Personal API keys). Private teams are only readable by their members; the workbench joins them for you when it links them.
+- **DigitalOcean:** `droplet:read` to find team servers; plus `droplet:create`, `ssh_key:read`, and `ssh_key:create` to set up new ones.
+- **DreamHost** (DNS): an API key allowing `dns-list_records`, `dns-add_record`, and `dns-remove_record`.
 
 ## How they're stored and shown
 

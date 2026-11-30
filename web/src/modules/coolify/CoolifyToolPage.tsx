@@ -26,6 +26,8 @@ import { useEffect, useRef, useState } from "react";
 
 import { ToolKeys } from "@/components/ToolKeys";
 import { ToolStatusAlert } from "@/components/ToolStatusAlert";
+import { teamHref } from "@/lib/teamLinks";
+import { UpkeepCard } from "@/modules/coolify/UpkeepCard";
 import { api } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 import type {
@@ -86,7 +88,7 @@ export function CoolifyToolPage() {
     })();
   }, [rows]);
 
-  const panel = (teamId: number) => `/teams/${teamId}/coolify`;
+  const panel = (teamId: number) => teamHref(teamId, "coolify", "apps");
 
   async function redeploy(team: TeamSecurity, r: CoolifyResource) {
     try {
@@ -181,6 +183,7 @@ export function CoolifyToolPage() {
         </Text>
       </div>
       <ToolStatusAlert toolId="coolify" />
+      <UpkeepCard />
       <ToolKeys toolId="coolify" />
 
       <Group justify="space-between">

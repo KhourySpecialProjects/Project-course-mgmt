@@ -1,8 +1,8 @@
 "use client";
 
-// Dashboard: the first page after logging in. What needs attention across all
-// teams, then the student teams (see components/teams/TeamsSection.tsx), then the
-// tools.
+// Dashboard: the first page after logging in. The student teams (see
+// components/teams/TeamsSection.tsx), then the tools, then what needs attention
+// across all teams.
 
 import {
   Badge,
@@ -23,6 +23,7 @@ import { NeedsAttention } from "@/components/NeedsAttention";
 import { TeamsSection } from "@/components/teams/TeamsSection";
 import { api } from "@/lib/api";
 import type { CourseSummary, ToolInfo } from "@/lib/types";
+import type { UpkeepLatest } from "@/modules/coolify/health";
 import { toolModules } from "@/modules/registry";
 
 export default function DashboardPage() {
@@ -31,12 +32,17 @@ export default function DashboardPage() {
   // null while loading; undefined if Coolify can't be read at all.
   const [summary, setSummary] = useState<CourseSummary | null | undefined>(null);
   const [summaryVersion, setSummaryVersion] = useState(0);
+  const [upkeep, setUpkeep] = useState<UpkeepLatest | null>(null);
 
   useEffect(() => {
     api
       .get<ToolInfo[]>("/tools")
       .then(setTools)
       .catch(() => setTools([]));
+    api
+      .get<UpkeepLatest | null>("/upkeep/latest")
+      .then(setUpkeep)
+      .catch(() => setUpkeep(null));
   }, []);
 
   useEffect(() => {
@@ -50,10 +56,8 @@ export default function DashboardPage() {
     <Stack gap="lg">
       <div>
         <Title order={2}>Welcome{user?.full_name ? `, ${user.full_name}` : ""}</Title>
-        <Text c="dimmed">Here&apos;s what needs attention across your teams.</Text>
+        <Text c="dimmed">Your teams, your tools, and what needs attention.</Text>
       </div>
-
-      <NeedsAttention summary={summary} />
 
       <TeamsSection
         summary={summary ?? undefined}
@@ -96,6 +100,8 @@ export default function DashboardPage() {
               })}
         </SimpleGrid>
       </Stack>
+
+      <NeedsAttention summary={summary} upkeep={upkeep} />
     </Stack>
   );
 }

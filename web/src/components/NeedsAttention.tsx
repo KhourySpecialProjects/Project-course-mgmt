@@ -10,19 +10,30 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { timeAgo } from "@/lib/format";
+import { teamHref } from "@/lib/teamLinks";
 import type { CourseSummary } from "@/lib/types";
-import { attentionItems } from "@/modules/coolify/health";
+import { attentionItems, upkeepItems, type UpkeepLatest } from "@/modules/coolify/health";
 
 const SHOWN = 8;
 const COLORS = { red: "red", orange: "orange", gray: "gray" } as const;
 const LABELS = { red: "Urgent", orange: "Check", gray: "Setup" } as const;
 
-export function NeedsAttention({ summary }: { summary: CourseSummary | null | undefined }) {
+export function NeedsAttention({
+  summary,
+  upkeep,
+}: {
+  summary: CourseSummary | null | undefined;
+  /** The last weekly upkeep's findings (backups, access). */
+  upkeep?: UpkeepLatest | null;
+}) {
   const [showAll, setShowAll] = useState(false);
   if (summary === undefined) return null; // Coolify isn't set up: nothing to say yet
   if (summary === null) return <Skeleton h={90} />;
 
-  const items = attentionItems(summary);
+  const rank = { red: 0, orange: 1, gray: 2 };
+  const items = [...attentionItems(summary), ...upkeepItems(upkeep)].sort(
+    (a, b) => rank[a.level] - rank[b.level],
+  );
   const shown = showAll ? items : items.slice(0, SHOWN);
 
   return (
@@ -47,7 +58,18 @@ export function NeedsAttention({ summary }: { summary: CourseSummary | null | un
         ) : (
           <>
             {shown.map((item, i) => (
-              <Group key={`${item.teamId}-${i}`} gap="xs" wrap="nowrap">
+              <Group
+                key={`${item.teamId}-${i}`}
+                gap="xs"
+                wrap="nowrap"
+                renderRoot={(props) => (
+                  <Link
+                    href={item.href ?? teamHref(item.teamId, "coolify", item.focus)}
+                    {...props}
+                  />
+                )}
+                style={{ textDecoration: "none", color: "inherit" }}
+              >
                 <Badge
                   color={COLORS[item.level]}
                   variant="light"
@@ -56,9 +78,9 @@ export function NeedsAttention({ summary }: { summary: CourseSummary | null | un
                 >
                   {LABELS[item.level]}
                 </Badge>
-                <Anchor component={Link} href={`/teams/${item.teamId}/coolify`} size="sm" fw={500}>
+                <Text size="sm" fw={500} c="indigo" style={{ flexShrink: 0 }}>
                   {item.teamName}
-                </Anchor>
+                </Text>
                 <Text size="sm" lineClamp={1}>
                   {item.text}
                 </Text>

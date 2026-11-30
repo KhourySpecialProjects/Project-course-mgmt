@@ -23,6 +23,7 @@ import { useDisclosure } from "@mantine/hooks";
 import {
   IconActivity,
   IconChevronDown,
+  IconFileText,
   IconHome,
   IconKey,
   IconLogout,
@@ -121,6 +122,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
         <AppShell.Section grow component={ScrollArea}>
           {navItem("/", "Dashboard", IconHome)}
           {navItem("/activity", "Team activity", IconActivity)}
+          {navItem("/reports", "Report", IconFileText)}
 
           <Text size="xs" fw={600} c="dimmed" tt="uppercase" px="sm" pt="md" pb={4}>
             Tools

@@ -93,6 +93,17 @@ Things to try:
 | Start in the background | `docker compose up -d`, then `docker compose logs -f` to watch logs |
 | Wipe the database and start fresh | `docker compose down -v` (the `-v` deletes the data volume) |
 
+### Fast mode
+
+The web container normally runs Next.js's **dev server**: it compiles each page the first time you open it and checks your files for changes every second, which is handy while editing but slow, and uses about 1 GB of memory and a lot of CPU in Docker on Windows. When you're using the app rather than changing it (showing it to someone, a TA day), run the **production build** instead:
+
+| To… | Run |
+| --- | --- |
+| Fast mode | `make fast` (or `docker compose -f docker-compose.yml -f docker-compose.fast.yml up -d --build web`) |
+| Back to the dev server | `make dev` (or `docker compose up -d --build web`) |
+
+In fast mode pages open in a fraction of a second and the web container uses about 50 MB and almost no CPU. Code changes in `web/` only show up after `make fast` again (it rebuilds, which takes a few minutes). The API and database are the same in both modes.
+
 ## Editor setup (optional)
 
 The code runs inside containers, but your editor runs on your machine. To get autocomplete and inline type errors, install the dependencies locally as well:

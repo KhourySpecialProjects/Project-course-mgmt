@@ -24,7 +24,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 
-from app.core import http  # noqa: E402
+from app.core import cache, http  # noqa: E402
 from app.core.db import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.users.models import User  # noqa: E402
@@ -45,7 +45,8 @@ def _database_schema() -> Iterator[None]:
 
 @pytest.fixture(autouse=True)
 def _clean_tables() -> None:
-    """Empty every table before each test."""
+    """Empty every table (and every in-memory cache) before each test."""
+    cache.clear_all()
     table_names = ", ".join(t.name for t in Base.metadata.sorted_tables)
     with engine.begin() as conn:
         conn.execute(text(f"TRUNCATE {table_names} RESTART IDENTITY CASCADE"))

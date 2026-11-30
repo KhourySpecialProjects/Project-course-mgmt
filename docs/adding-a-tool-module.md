@@ -221,11 +221,14 @@ module = ToolModule(
 ```
 
 - `find` lets the **Add team** form fill in the team's link as the name is typed, and powers a card's **Find links**. It must never create anything. Pick the match with `app.core.naming.best_match`, so *Before Dawn* also finds `before-dawn` or `BeforeDawnArchitecturePatterns`, and two equally good candidates link neither.
+- `find_for_team(db, user, team)` (optional) is `find` for a team that already exists, so it can use more than the name, such as the team's other links or the repositories its Coolify apps deploy from (`team_repos` in the GitHub module). *Find links* and the card's dashed button use it when it's there; the **Add team** form still uses `find`. The RepoPulse module uses it to match teams by repository.
+- `on_linked(db, user, team, link)` (optional) runs right after the team's link for the service is saved, never while only looking, and again for existing links when the dashboard's automatic check runs, so it must be safe to repeat. The Linear module uses it to join a private team so its issues can be read. Return a short note (shown after *Find links*) or None; if it raises `ExternalServiceError`, the link is kept and the step skipped.
 - Provide `find`, `create`, or both. Leave `create` out for things the workbench should only find, never make (the Coolify module only finds each team's droplet, since servers cost money).
 - `create` and `find` only run once every credential in the module's `credentials` list is saved; otherwise the form and the dialog tell the user what to add.
 - Raise `ExternalServiceError` with a helpful message when the outside service refuses. It's shown to the user as-is, so never put a token in it.
 - **Find before you create.** Look for an existing one with the team's name and return it with `already_existed=True`. Users will click after setting things up by hand.
-- Make HTTP calls with `app.core.http.request_json` in your `client.py`. Tests replace it with a fake; see the `fake_http` fixture in `tests/test_teams.py`.
+- Make HTTP calls with `app.core.http.request_json` in your `client.py`. Tests replace it with a fake; see the `fake_http` fixture in `tests/test_teams.py`. It keeps connections to each service open between calls, so a handful of calls costs one connection setup.
+- Calls that don't depend on each other can run at once with `app.core.parallel.gather` / `settled` (only HTTP in those calls: a database session can't be shared between threads; give each its own `SessionLocal()`). Lists that are read over and over (e.g. on every keystroke of the Add team form) can use `app.core.cache.TtlCache` for a minute; clear it whenever you create something in that service.
 - The button's icon is the module's icon from `web/src/modules/registry.ts`. No other web changes are needed.
 
 ## Checklist

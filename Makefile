@@ -24,6 +24,17 @@ up: .env ## Build and start everything (web, api, db) in the background
 	@echo "  API docs:  http://localhost:8000/api/docs"
 	@echo ""
 
+.PHONY: fast
+fast: .env ## Run the web app from its production build (much faster; no live reload)
+	$(COMPOSE) -f docker-compose.yml -f docker-compose.fast.yml up --build -d web
+	@echo ""
+	@echo "  Web app (fast mode):   http://localhost:3000   (run 'make fast' again after code changes)"
+	@echo ""
+
+.PHONY: dev
+dev: .env ## Back to the dev web server (reloads as you edit)
+	$(COMPOSE) up --build -d web
+
 .PHONY: down
 down: ## Stop everything (your data is kept)
 	$(COMPOSE) down

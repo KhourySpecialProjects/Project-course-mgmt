@@ -22,6 +22,53 @@ export interface AttentionItem {
   teamId: number;
   teamName: string;
   text: string;
+  /** Where on the team's Coolify tab it is. */
+  focus: "apps" | "servers" | undefined;
+  /** Somewhere else on the team's page instead (e.g. its students). */
+  href?: string;
+}
+
+/** What the last weekly upkeep found (GET /api/upkeep/latest). */
+export interface UpkeepLatest {
+  summary: {
+    teams?: {
+      team_id: number;
+      team_name: string;
+      backups: { level: string; text: string }[];
+      access: { level: string; text: string }[];
+    }[];
+  };
+}
+
+/** The last upkeep's backup and access problems, as Needs attention items. */
+export function upkeepItems(latest: UpkeepLatest | null | undefined): AttentionItem[] {
+  const items: AttentionItem[] = [];
+  for (const t of latest?.summary.teams ?? []) {
+    for (const f of t.backups) {
+      if (f.level === "red" || f.level === "orange") {
+        items.push({
+          level: f.level,
+          teamId: t.team_id,
+          teamName: t.team_name,
+          text: f.text,
+          focus: "apps",
+        });
+      }
+    }
+    for (const f of t.access) {
+      if (f.level === "red" || f.level === "orange") {
+        items.push({
+          level: f.level,
+          teamId: t.team_id,
+          teamName: t.team_name,
+          text: f.text,
+          focus: undefined,
+          href: `/teams/${t.team_id}?focus=students`,
+        });
+      }
+    }
+  }
+  return items;
 }
 
 const isProd = (name: string) => /\bprod/i.test(name);
@@ -35,14 +82,17 @@ export function isUrgent(s: SecurityInfo): boolean {
 export function attentionItems(summary: CourseSummary): AttentionItem[] {
   const items: AttentionItem[] = [];
   for (const t of summary.teams) {
-    const add = (level: AttentionItem["level"], text: string) =>
-      items.push({ level, teamId: t.team_id, teamName: t.team_name, text });
+    const add = (
+      level: AttentionItem["level"],
+      text: string,
+      focus: AttentionItem["focus"] = "apps",
+    ) => items.push({ level, teamId: t.team_id, teamName: t.team_name, text, focus });
     if (!t.connected) {
-      add("gray", "Not connected to Coolify yet");
+      add("gray", "Not connected to Coolify yet", undefined);
       continue;
     }
     if (t.error) {
-      add("gray", `Coolify couldn't be read: ${t.error}`);
+      add("gray", `Coolify couldn't be read: ${t.error}`, undefined);
       continue;
     }
     for (const app of t.apps) {
@@ -72,11 +122,17 @@ export function attentionItems(summary: CourseSummary): AttentionItem[] {
       }
     }
     for (const server of t.servers) {
-      if (server.reachable === false) add("red", `Server ${server.name} isn't reachable`);
-      if ((server.security_count ?? 0) > 0) {
-        add("orange", `Server ${server.name}: ${server.security_count} security update(s) waiting`);
+      if (server.reachable === false) {
+        add("red", `Server ${server.name} isn't reachable`, "servers");
       }
-      if (server.reboot_required) add("orange", `Server ${server.name} needs a reboot`);
+      if ((server.security_count ?? 0) > 0) {
+        add(
+          "orange",
+          `Server ${server.name}: ${server.security_count} security update(s) waiting`,
+          "servers",
+        );
+      }
+      if (server.reboot_required) add("orange", `Server ${server.name} needs a reboot`, "servers");
     }
   }
   const rank = { red: 0, orange: 1, gray: 2 };

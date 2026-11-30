@@ -105,6 +105,22 @@ def list_services(user: CurrentUser, db: DbSession) -> list[TeamServiceInfo]:
     return infos
 
 
+class TeamSync(BaseModel):
+    # False if it ran less than ten minutes ago, so nothing was checked.
+    ran: bool
+    # What was linked or joined, e.g. "Before Dawn: Linked Before Dawn (DAWN). ..."
+    changes: list[str]
+    teams: list[TeamRead]
+
+
+@router.post("/sync", response_model=TeamSync)
+def sync(user: CurrentUser, db: DbSession) -> TeamSync:
+    """Link whatever now exists for every team, and join private Linear teams you're
+    linked to but not in. Creates nothing. Runs at most every ten minutes per user."""
+    ran, changes, teams = service.sync(db, user, team_service_modules())
+    return TeamSync(ran=ran, changes=changes, teams=[TeamRead.model_validate(t) for t in teams])
+
+
 @router.post("/{team_id}/connect", response_model=TeamConnected)
 def connect(team_id: int, user: CurrentUser, db: DbSession) -> TeamConnected:
     """Link everything that already exists for the team in each service. Creates nothing."""
@@ -199,6 +215,22 @@ def paste_members(team_id: int, body: TeamMembersPaste, db: DbSession) -> PasteR
     """Add several students at once, one per line: "Name, email, @github, role"."""
     team, added, skipped = service.paste_members(db, _team(db, team_id), body.text)
     return PasteResult(team=TeamRead.model_validate(team), added=added, skipped=skipped)
+
+
+class StudentsFound(BaseModel):
+    team: TeamRead
+    # e.g. ["Added Alison Ye", "Kylan Chen: added GitHub KylanZzz"]
+    changes: list[str]
+
+
+@router.post("/{team_id}/members/find", response_model=StudentsFound)
+def find_students(team_id: int, user: CurrentUser, db: DbSession) -> StudentsFound:
+    """Add the team's students from its Linear team, Coolify team, and GitHub project
+    repository. Only adds people or fills in missing details; never removes anyone."""
+    team = _team(db, team_id)
+    changes = service.find_students(db, user, team)
+    db.refresh(team)
+    return StudentsFound(team=TeamRead.model_validate(team), changes=changes)
 
 
 @router.patch("/{team_id}/members/{member_id}", response_model=TeamRead)

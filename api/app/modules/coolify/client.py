@@ -95,10 +95,12 @@ class CoolifyClient:
         if err.status == 403 and "api is disabled" in detail.lower():
             return ExternalServiceError(API_OFF)
         if err.status == 403 and "not allowed to access the api" in detail.lower():
+            ip = http.public_ip()
+            address = f"its address, {ip}," if ip else "the workbench server's public IP address"
             return ExternalServiceError(
                 "Coolify refused this workbench's internet address. In Coolify, open Settings → "
-                "Advanced → API and MCP and add the workbench server's public IP address to "
-                "Allowed IPs (or clear the list to allow any address with a valid token)."
+                f"Advanced → API and MCP and add {address} to Allowed IPs. (Running the "
+                "workbench on a laptop? Its address changes with the network you're on.)"
             )
         if err.status == 403:
             return ExternalServiceError(
@@ -152,10 +154,67 @@ class CoolifyClient:
     def environments(self, project_uuid: str) -> list[dict[str, Any]]:
         return self._list(f"/projects/{project_uuid}/environments")
 
+    def create_project(self, name: str, description: str = "") -> str:
+        return str(
+            self._dict("POST", "/projects", body={"name": name, "description": description})["uuid"]
+        )
+
+    def create_environment(self, project_uuid: str, name: str) -> None:
+        self._dict("POST", f"/projects/{project_uuid}/environments", body={"name": name})
+
+    def create_server(self, body: dict[str, Any]) -> str:
+        """Add a server (``ip``, ``private_key_uuid``, ...) to the team. Returns its uuid."""
+        return str(self._dict("POST", "/servers", body=body, timeout=120)["uuid"])
+
+    def validate_server(self, uuid: str) -> dict[str, Any]:
+        """Coolify checks the server over SSH and installs Docker and its proxy if needed."""
+        return self._dict("POST", f"/servers/{uuid}/validate", timeout=120)
+
+    def set_cloudflare_tunnel(self, uuid: str, enabled: bool) -> None:
+        self._dict(
+            "PATCH", f"/servers/{uuid}/cloudflare-tunnel", body={"is_cloudflare_tunnel": enabled}
+        )
+
+    def cleanup_settings(self, uuid: str) -> dict[str, Any]:
+        return self._dict("GET", f"/servers/{uuid}/docker-cleanup")
+
+    def set_cleanup_settings(self, uuid: str, settings: dict[str, Any]) -> dict[str, Any]:
+        return self._dict("PATCH", f"/servers/{uuid}/docker-cleanup", body=settings)
+
+    # --- GitHub Apps (how each team's Coolify reads its private repos) -------------
+
+    def github_apps(self) -> list[dict[str, Any]]:
+        return self._list("/github-apps")
+
+    def github_app_repos(self, app_id: Any) -> list[str]:
+        """ "owner/name" of each repository the GitHub App can read."""
+        data = self._call("GET", f"/github-apps/{app_id}/repositories")
+        items = data.get("repositories", []) if isinstance(data, dict) else data
+        return [
+            str(r.get("full_name"))
+            for r in items or []
+            if isinstance(r, dict) and r.get("full_name")
+        ]
+
     # --- applications, databases, services ------------------------------------
 
     def resources(self, kind: ResourceKind) -> list[dict[str, Any]]:
         return self._list(f"/{kind}")
+
+    def create_application(self, source: str, body: dict[str, Any]) -> str:
+        """``source`` is "public" or "private-github-app". Returns the new app's uuid."""
+        return str(self._dict("POST", f"/applications/{source}", body=body, timeout=120)["uuid"])
+
+    def set_envs(self, app_uuid: str, items: list[dict[str, Any]]) -> None:
+        if items:
+            self._call("PATCH", f"/applications/{app_uuid}/envs/bulk", body={"data": items})
+
+    def deploy(self, app_uuid: str) -> str:
+        """Queue a deployment; returns its uuid (or "")."""
+        data = self._dict("POST", "/deploy", params={"uuid": app_uuid})
+        deployments = data.get("deployments") or []
+        first = deployments[0] if deployments and isinstance(deployments[0], dict) else {}
+        return str(first.get("deployment_uuid") or "")
 
     def control(
         self,
@@ -242,6 +301,14 @@ class CoolifyClient:
         return self._dict("POST", f"/servers/{server_uuid}/docker-cleanup/run", timeout=120)
 
     # --- SSH keys (for server patching and scans) -----------------------------
+
+    def ssh_keys(self) -> list[dict[str, Any]]:
+        """The team's SSH keys (uuid, name, and, with read:sensitive, the private key)."""
+        return self._list("/security/keys")
+
+    def add_key(self, name: str, private_key: str, description: str = "") -> str:
+        body = {"name": name, "private_key": private_key, "description": description}
+        return str(self._dict("POST", "/security/keys", body=body)["uuid"])
 
     def private_keys(self) -> list[str]:
         """The team's SSH private keys. Needs read:sensitive, else Coolify hides them."""

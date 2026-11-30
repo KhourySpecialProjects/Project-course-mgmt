@@ -8,20 +8,24 @@
 // See docs/adding-a-tool-module.md for the full walkthrough.
 
 import {
+  IconActivityHeartbeat,
   IconBrandGithub,
   IconLayoutKanban,
   IconLink,
   IconRocket,
+  IconWorldWww,
   type Icon,
 } from "@tabler/icons-react";
 import { type ComponentProps, createElement } from "react";
+
+import { type TeamTab, teamHref } from "@/lib/teamLinks";
 
 export interface ToolModuleEntry {
   id: string;
   name: string;
   href: string;
   icon: Icon;
-  /** Has a per-team page at /teams/<team id>/<id>; the team card's button opens it. */
+  /** Has a tab on the team's page (/teams/<team id>?tab=<id>); the card's button opens it. */
   teamPanel?: boolean;
 }
 
@@ -29,11 +33,15 @@ export const toolModules: ToolModuleEntry[] = [
   { id: "github", name: "GitHub", href: "/tools/github", icon: IconBrandGithub },
   { id: "linear", name: "Linear", href: "/tools/linear", icon: IconLayoutKanban },
   { id: "coolify", name: "Coolify", href: "/tools/coolify", icon: IconRocket, teamPanel: true },
+  { id: "repopulse", name: "RepoPulse", href: "/tools/repopulse", icon: IconActivityHeartbeat },
+  { id: "dns", name: "DNS", href: "/tools/dns", icon: IconWorldWww },
 ];
 
 /** The team's page for a tool, if the tool has one. */
 export function teamPanelHref(toolId: string, teamId: number): string | null {
-  return toolModules.find((m) => m.id === toolId)?.teamPanel ? `/teams/${teamId}/${toolId}` : null;
+  return toolModules.find((m) => m.id === toolId)?.teamPanel
+    ? teamHref(teamId, toolId as TeamTab)
+    : null;
 }
 
 /**

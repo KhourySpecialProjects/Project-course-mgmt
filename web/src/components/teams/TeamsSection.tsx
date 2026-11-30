@@ -16,13 +16,14 @@ import {
   Title,
 } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { IconPlus, IconUsersGroup } from "@tabler/icons-react";
+import { IconPlus, IconRocket, IconUsersGroup } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 
 import { AddTeamDialog } from "@/components/teams/AddTeamDialog";
 import { TeamCard } from "@/components/teams/TeamCard";
+import { NewAppDialog } from "@/modules/coolify/NewAppDialog";
 import { api } from "@/lib/api";
-import type { CourseSummary, Team, TeamService } from "@/lib/types";
+import type { CourseSummary, Team, TeamService, TeamSync } from "@/lib/types";
 import { connectCoolifyInBackground } from "@/modules/coolify/parts";
 
 // "Team 2" before "Team 10", ignoring case.
@@ -41,6 +42,8 @@ export function TeamsSection({
   const [teams, setTeams] = useState<Team[] | null>(null);
   const [services, setServices] = useState<TeamService[]>([]);
   const [adding, setAdding] = useState(false);
+  const [newApp, setNewApp] = useState(false);
+  const coolifyTeams = (teams ?? []).filter((t) => t.links.some((l) => l.service_id === "coolify"));
 
   useEffect(() => {
     api
@@ -54,6 +57,18 @@ export function TeamsSection({
       .get<TeamService[]>("/teams/services")
       .then(setServices)
       .catch(() => setServices([]));
+    // Quietly link whatever was made since (e.g. a team's new Linear team, which is
+    // joined if it's private). The API does this at most every ten minutes.
+    api
+      .post<TeamSync>("/teams/sync")
+      .then((sync) => {
+        if (!sync.ran || sync.changes.length === 0) return;
+        setTeams([...sync.teams].sort(byName));
+        onTeamsChanged?.();
+      })
+      .catch(() => {});
+    // Runs once when the dashboard opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   function upsert(team: Team) {
@@ -83,10 +98,22 @@ export function TeamsSection({
             in a team&apos;s menu.
           </Text>
         </div>
-        <Button leftSection={<IconPlus size={16} />} onClick={() => setAdding(true)}>
-          Add team
-        </Button>
+        <Group gap="xs">
+          {coolifyTeams.length > 0 && (
+            <Button
+              variant="default"
+              leftSection={<IconRocket size={16} />}
+              onClick={() => setNewApp(true)}
+            >
+              New app
+            </Button>
+          )}
+          <Button leftSection={<IconPlus size={16} />} onClick={() => setAdding(true)}>
+            Add team
+          </Button>
+        </Group>
       </Group>
+      {newApp && <NewAppDialog opened onClose={() => setNewApp(false)} teams={coolifyTeams} />}
 
       {teams === null ? (
         <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }}>

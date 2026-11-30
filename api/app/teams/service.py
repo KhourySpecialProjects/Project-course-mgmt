@@ -5,6 +5,7 @@ The interesting part is ``create_service_resource``: it asks a tool module
 the link to it.
 """
 
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -13,8 +14,11 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.db import SessionLocal
 from app.core.http import ExternalServiceError
-from app.modules.base import CreatedResource, ToolModule, status_for
+from app.core.parallel import settled
+from app.modules.base import CreatedResource, TeamService, ToolModule, status_for
+from app.teams import roster
 from app.teams.models import Team, TeamLink, TeamMember
 from app.teams.schemas import (
     ConnectOutcome,
@@ -100,7 +104,23 @@ def create_team(
             team.members.append(TeamMember(**m.model_dump()))
     db.add(team)
     _commit_name(db, name)
+    for link, saved in zip(links, team.links, strict=False):
+        if link.module is not None:
+            _after_linked(db, created_by, team, link.module, saved)
     return team
+
+
+def _after_linked(
+    db: Session, user: User, team: Team, module: ToolModule, link: TeamLink
+) -> str | None:
+    """Run the service's follow-up step for a link that was just saved, if it has one."""
+    service = module.team_service
+    if service is None or service.on_linked is None:
+        return None
+    try:
+        return service.on_linked(db, user, team, link)
+    except ExternalServiceError:
+        return None  # the link stays; the service's own panel says what's wrong
 
 
 # --- Students -----------------------------------------------------------------
@@ -264,7 +284,8 @@ def _new_link(db: Session, team: Team, link: NewLink, created_by: User) -> TeamL
 
 def add_link(db: Session, team: Team, link: NewLink, *, created_by: User) -> Team:
     """Add a custom link, or (with ``module``) link an existing repo/team/project by its URL."""
-    team.links.append(_new_link(db, team, link, created_by))
+    saved = _new_link(db, team, link, created_by)
+    team.links.append(saved)
     try:
         db.commit()
     except IntegrityError:
@@ -272,6 +293,8 @@ def add_link(db: Session, team: Team, link: NewLink, *, created_by: User) -> Tea
         if link.module is None:
             raise
         raise _already_has(team, link.module) from None
+    if link.module is not None:
+        _after_linked(db, created_by, team, link.module, saved)
     return team
 
 
@@ -305,25 +328,37 @@ def lookup(db: Session, user: User, name: str, modules: Sequence[ToolModule]) ->
     """
     taken = db.scalar(select(Team.id).where(func.lower(Team.name) == name.lower()))
     results = []
+    searches = []
     for module in modules:
-        service = module.team_service
         tool_status = status_for(module, db, user)
         result = ServiceLookup(service_id=module.id, configured=tool_status.configured)
+        results.append(result)
         if not tool_status.configured:
             result.error = tool_status.message
-        elif service is not None and service.find is not None:
-            try:
-                found = service.find(db, user, name)
-            except ExternalServiceError as err:
-                result.error = str(err)
-            else:
-                if found is not None:
-                    result.found = FoundResource(
-                        url=found.url, label=found.label, external_id=found.external_id
-                    )
-                    owner = linked_team(db, module.id, found.external_id)
-                    result.linked_team = owner.name if owner else None
-        results.append(result)
+        elif module.team_service is not None and module.team_service.find is not None:
+            searches.append((result, module))
+    # Every service at once, each with its own database session (they can't be shared).
+    user_id = user.id
+
+    def search(module: ToolModule) -> CreatedResource | None:
+        assert module.team_service is not None and module.team_service.find is not None
+        with SessionLocal() as own:
+            me = own.get(User, user_id)
+            assert me is not None
+            return module.team_service.find(own, me, name)
+
+    answers = settled(*[lambda m=m: search(m) for _, m in searches])
+    for (result, module), found in zip(searches, answers, strict=True):
+        if isinstance(found, ExternalServiceError):
+            result.error = str(found)
+        elif isinstance(found, Exception):
+            raise found
+        elif found is not None:
+            result.found = FoundResource(
+                url=found.url, label=found.label, external_id=found.external_id
+            )
+            owner = linked_team(db, module.id, found.external_id)
+            result.linked_team = owner.name if owner else None
     return TeamLookup(name=name, name_taken=taken is not None, services=results)
 
 
@@ -335,18 +370,34 @@ def connect(
     For each service the team has no link for yet, look for its repo/team/server
     (see ``lookup``) and link it if found and not some other team's.
     """
-    results = [
-        _connect_one(db, team, user, m)
+    linkable = [
+        m
         for m in modules
-        if m.team_service is not None and m.team_service.find is not None
+        if m.team_service is not None
+        and (m.team_service.find is not None or m.team_service.find_for_team is not None)
     ]
+    results = [_connect_one(db, team, user, m) for m in linkable]
     db.commit()
+    for module, result in zip(linkable, results, strict=True):
+        link = _service_link(team, module.id)
+        if result.outcome == "linked" and link is not None:
+            note = _after_linked(db, user, team, module, link)
+            if note:
+                result.message = f"{result.message} {note}"
     return team, results
+
+
+def _find_for(service: TeamService, db: Session, user: User, team: Team) -> CreatedResource | None:
+    """Look for the existing team's thing, using more than its name when the service can."""
+    if service.find_for_team is not None:
+        return service.find_for_team(db, user, team)
+    assert service.find is not None
+    return service.find(db, user, team.name)
 
 
 def _connect_one(db: Session, team: Team, user: User, module: ToolModule) -> ConnectResult:
     service = module.team_service
-    assert service is not None and service.find is not None
+    assert service is not None
     what = f"{module.name} {service.resource_name}"
 
     def result(outcome: ConnectOutcome, message: str) -> ConnectResult:
@@ -358,7 +409,7 @@ def _connect_one(db: Session, team: Team, user: User, module: ToolModule) -> Con
     if not tool_status.configured:
         return result("not_set_up", tool_status.message)
     try:
-        found = service.find(db, user, team.name)
+        found = _find_for(service, db, user, team)
     except ExternalServiceError as err:
         return result("error", str(err))
     if found is None:
@@ -376,6 +427,54 @@ def _connect_one(db: Session, team: Team, user: User, module: ToolModule) -> Con
         )
     )
     return result("linked", f"Linked {found.label}.")
+
+
+# --- Keeping links up to date ---------------------------------------------------
+
+SYNC_EVERY_SECONDS = 600
+_last_sync: dict[int, float] = {}
+
+
+def sync(
+    db: Session, user: User, modules: Sequence[ToolModule]
+) -> tuple[bool, list[str], list[Team]]:
+    """*Find links* for every team, plus each service's follow-up for links it already has
+    (e.g. joining a private Linear team you're not in). Creates nothing.
+
+    The dashboard calls this when it opens, so things made after a team was added (say,
+    the students' Linear team) get linked without anyone clicking. At most once every
+    ten minutes per user; returns (whether it ran, what changed, the teams).
+    """
+    now = time.monotonic()
+    last = _last_sync.get(user.id)
+    if last is not None and now - last < SYNC_EVERY_SECONDS:
+        return False, [], []
+    _last_sync[user.id] = now
+    changes: list[str] = []
+    teams = list_teams(db)
+    for team in teams:
+        had = [m for m in modules if _service_link(team, m.id) is not None]
+        _, results = connect(db, team, user, modules)
+        changes += [f"{team.name}: {r.message}" for r in results if r.outcome == "linked"]
+        for module in had:
+            link = _service_link(team, module.id)
+            note = _after_linked(db, user, team, module, link) if link else None
+            if note and link:
+                changes.append(f"{team.name}: {link.label}. {note}")
+    # Students, from the team's Linear, Coolify, and GitHub.
+    found = roster.discover(db, user, teams)
+    for team in teams:
+        changes += [f"{team.name}: {c}" for c in roster.apply(db, team, found.get(team.id, []))]
+    return True, changes, teams
+
+
+def find_students(db: Session, user: User, team: Team) -> list[str]:
+    """Fill in the team's students from its Linear, Coolify, and GitHub (see roster.py).
+
+    Looks at every team, since staff are told apart by being on most of them.
+    """
+    found = roster.discover(db, user, list_teams(db))
+    return roster.apply(db, team, found.get(team.id, []))
 
 
 # --- Creating things in outside services --------------------------------------
@@ -406,8 +505,7 @@ def create_service_resource(
         if service.create is not None:
             created = service.create(db, user, team)
         else:
-            assert service.find is not None  # TeamService guarantees one of the two
-            found = service.find(db, user, team.name)
+            found = _find_for(service, db, user, team)
             if found is None:
                 db.rollback()
                 raise TeamError(
@@ -426,14 +524,14 @@ def create_service_resource(
         db.rollback()
         raise _taken_by(module, created.label, owner)
 
-    team.links.append(
-        TeamLink(
-            service_id=module.id,
-            label=created.label[:100],
-            url=created.url,
-            external_id=created.external_id,
-            created_by_id=user.id,
-        )
+    link = TeamLink(
+        service_id=module.id,
+        label=created.label[:100],
+        url=created.url,
+        external_id=created.external_id,
+        created_by_id=user.id,
     )
+    team.links.append(link)
     db.commit()
+    _after_linked(db, user, team, module, link)
     return team, created

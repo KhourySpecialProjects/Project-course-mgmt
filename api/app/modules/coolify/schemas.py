@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field, field_validator
 
 ResourceKind = Literal["applications", "databases", "services"]
 ResourceAction = Literal["start", "stop", "restart", "redeploy"]
-JobKind = Literal["patch_check", "patch_security", "patch_all", "image_scan"]
+JobKind = Literal["patch_check", "patch_security", "patch_all", "image_scan", "leftovers_scan"]
 
 
 class SecurityInfo(BaseModel):

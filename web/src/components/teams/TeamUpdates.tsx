@@ -27,6 +27,7 @@ import {
   IconLayoutKanban,
   IconLock,
   IconRefresh,
+  IconUserPlus,
 } from "@tabler/icons-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -115,7 +116,7 @@ export function TeamUpdates({
         </Alert>
       )}
 
-      <Stack gap="sm">
+      <Stack gap="sm" id="github" style={{ scrollMarginTop: 80 }}>
         <Group gap="xs">
           <IconBrandGithub size={20} />
           <Title order={4}>GitHub</Title>
@@ -137,12 +138,24 @@ export function TeamUpdates({
         )}
       </Stack>
 
-      <Stack gap="sm">
+      <Stack gap="sm" id="linear" style={{ scrollMarginTop: 80 }}>
         <Group gap="xs">
           <IconLayoutKanban size={20} />
           <Title order={4}>Linear</Title>
         </Group>
-        {linear === null ? <Skeleton h={160} /> : <LinearCard linear={linear} now={loadedAt} />}
+        {linear === null ? (
+          <Skeleton h={160} />
+        ) : (
+          <LinearCard
+            teamId={teamId}
+            linear={linear}
+            now={loadedAt}
+            onChange={(l) => {
+              setLinear(l);
+              setLoadedAt(Date.now());
+            }}
+          />
+        )}
       </Stack>
     </Stack>
   );
@@ -357,11 +370,53 @@ const STATE_COLORS: Record<string, string> = {
   canceled: "red",
 };
 
-function LinearCard({ linear: l, now }: { linear: LinearUpdates; now: number }) {
+function LinearCard({
+  teamId,
+  linear: l,
+  now,
+  onChange,
+}: {
+  teamId: number;
+  linear: LinearUpdates;
+  now: number;
+  onChange: (linear: LinearUpdates) => void;
+}) {
+  const [joining, setJoining] = useState(false);
+  const [joinError, setJoinError] = useState<string | null>(null);
+
+  async function join() {
+    setJoining(true);
+    setJoinError(null);
+    try {
+      onChange(await api.post<LinearUpdates>(`/tools/linear/teams/${teamId}/join`));
+    } catch (err) {
+      setJoinError(errorMessage(err));
+    } finally {
+      setJoining(false);
+    }
+  }
+
   if (l.error) {
     return (
       <Alert color="orange" icon={<IconAlertTriangle />}>
-        {l.error}
+        <Stack gap="xs" align="flex-start">
+          <Text size="sm">{l.error}</Text>
+          {l.can_join && (
+            <Button
+              size="xs"
+              leftSection={<IconUserPlus size={14} />}
+              loading={joining}
+              onClick={join}
+            >
+              Join team in Linear
+            </Button>
+          )}
+          {joinError && (
+            <Text size="sm" c="red">
+              {joinError}
+            </Text>
+          )}
+        </Stack>
       </Alert>
     );
   }

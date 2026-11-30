@@ -28,6 +28,8 @@ class ServerJob(Base):
     # JSON: what was found (updates, scan counts, ...).
     result: Mapped[str] = mapped_column(Text, default="")
     error: Mapped[str] = mapped_column(Text, default="")
+    # What the job was asked to do (JSON), e.g. a new server's size and region.
+    params: Mapped[str] = mapped_column(Text, default="", server_default="")
     started_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

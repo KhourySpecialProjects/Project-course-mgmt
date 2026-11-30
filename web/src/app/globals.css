@@ -1,0 +1,26 @@
+/* App-wide CSS, loaded after Mantine's styles. */
+
+/* Everything you can click shows the pointing hand (Mantine leaves most buttons on the
+   default arrow). Disabled controls show "not allowed" instead. */
+button,
+[role="button"],
+[role="tab"],
+[role="menuitem"],
+[role="option"],
+[role="switch"],
+[role="checkbox"],
+[role="radio"],
+summary,
+select,
+label[for],
+input[type="checkbox"],
+input[type="radio"],
+input[type="file"] {
+  cursor: pointer;
+}
+
+button:disabled,
+[data-disabled],
+[aria-disabled="true"] {
+  cursor: not-allowed;
+}

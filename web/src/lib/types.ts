@@ -117,6 +117,20 @@ export interface TeamConnected {
   results: { service_id: string; outcome: ConnectOutcome; message: string }[];
 }
 
+/** POST /api/teams/{id}/members/find: students filled in from Linear, Coolify, GitHub. */
+export interface StudentsFound {
+  team: Team;
+  changes: string[];
+}
+
+/** POST /api/teams/sync: links found (and private Linear teams joined) for every team. */
+export interface TeamSync {
+  /** False if it ran in the last ten minutes, so nothing was checked. */
+  ran: boolean;
+  changes: string[];
+  teams: Team[];
+}
+
 /** What one service already has for a team name (GET /api/teams/lookup). */
 export interface ServiceLookup {
   service_id: string;
@@ -154,7 +168,14 @@ export interface CredentialStatus {
 
 export type CoolifyResourceKind = "applications" | "databases" | "services";
 export type CoolifyAction = "start" | "stop" | "restart" | "redeploy";
-export type ServerJobKind = "patch_check" | "patch_security" | "patch_all" | "image_scan";
+export type ServerJobKind =
+  | "patch_check"
+  | "patch_security"
+  | "patch_all"
+  | "image_scan"
+  | "leftovers_scan"
+  | "leftovers_remove"
+  | "setup_server";
 
 /** Coolify's image-scan verdict, as its Security tab shows it. */
 export interface SecurityInfo {
@@ -200,13 +221,28 @@ export interface ServerJob {
   server_name: string;
   status: "running" | "succeeded" | "failed";
   log: string;
-  /** Patch jobs: update_count, security_count, reboot_required, updates. Scans: images. */
+  /** Patch jobs: update_count, security_count, reboot_required, updates. Scans: images.
+   * Leftovers scans: items, disk, notes; removals: removed, skipped. Setup: server_uuid. */
   result: {
     update_count?: number;
     security_count?: number;
     reboot_required?: boolean;
     updates?: PackageUpdate[];
     images?: ImageScan[];
+    items?: {
+      kind: string;
+      id: string;
+      detail: string;
+      group: string;
+      suggested: boolean;
+      note: string;
+    }[];
+    disk?: { type: string; size: string; reclaimable: string }[];
+    notes?: string[];
+    removed?: { kind: string; id: string }[];
+    skipped?: { kind: string; id: string; why: string }[];
+    server_uuid?: string;
+    address?: string;
   } | null;
   error: string;
   started_by: string | null;
@@ -365,6 +401,8 @@ export interface LinearUpdates {
   url: string | null;
   counts: Record<string, number>;
   issues: LinearIssue[];
+  /** A private Linear team you're not in: POST /tools/linear/teams/{id}/join adds you. */
+  can_join: boolean;
 }
 
 // --- Course summary (GET /api/tools/coolify/summary) -------------------------------

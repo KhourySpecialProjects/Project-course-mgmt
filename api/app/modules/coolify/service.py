@@ -22,8 +22,9 @@ from sqlalchemy.orm import Session
 from app.core.db import SessionLocal
 from app.core.http import ExternalServiceError
 from app.core.naming import best_match
+from app.core.parallel import gather, settled
 from app.credentials.service import get_system_credential, get_user_credential
-from app.modules.coolify import ssh
+from app.modules.coolify import leftovers, ssh
 from app.modules.coolify.client import CoolifyClient, ResourceKind, dashboard_url
 from app.modules.coolify.models import ServerJob
 from app.modules.coolify.schemas import (
@@ -99,10 +100,11 @@ def _security(raw: Any) -> SecurityInfo | None:
 def _environment_names(client: CoolifyClient) -> dict[Any, tuple[str, str]]:
     """environment id (and uuid) -> (project name, environment name)."""
     names: dict[Any, tuple[str, str]] = {}
-    for project in client.projects():
-        if not project.get("uuid"):
-            continue
-        for env in client.environments(str(project["uuid"])):
+    projects = [p for p in client.projects() if p.get("uuid")]
+    # Every project's environments at once.
+    each = gather(*[lambda p=p: client.environments(str(p["uuid"])) for p in projects])
+    for project, environments in zip(projects, each, strict=True):
+        for env in environments:
             label = (str(project.get("name", "")), str(env.get("name", "")))
             for key in ("id", "uuid"):
                 if env.get(key) is not None:
@@ -164,8 +166,10 @@ def _server_infos(
             select(ServerJob).where(ServerJob.team_id == team.id).order_by(ServerJob.id.desc())
         )
     )
+    uuids = [str(raw.get("uuid", "")) for raw in raw_servers]
+    scan_settings = settled(*[lambda u=u: client.image_scanning(u) for u in uuids])
     infos = []
-    for raw in raw_servers:
+    for raw, scan_setting in zip(raw_servers, scan_settings, strict=True):
         uuid = str(raw.get("uuid", ""))
         raw_settings = raw.get("settings")
         settings: dict[str, Any] = raw_settings if isinstance(raw_settings, dict) else {}
@@ -176,10 +180,12 @@ def _server_infos(
         )
         scan = next((j for j in mine if j.kind == "image_scan"), None)
         running = next((j for j in mine if job_read(db, j).status == "running"), None)
-        try:
-            scanning = client.image_scanning(uuid).get("is_image_scan_enabled")
-        except ExternalServiceError:
-            scanning = None  # older Coolify, or the token's owner isn't a team admin
+        # None: older Coolify, or the token's owner isn't a team admin.
+        scanning = (
+            None
+            if isinstance(scan_setting, Exception)
+            else scan_setting.get("is_image_scan_enabled")
+        )
         infos.append(
             ServerInfo(
                 uuid=uuid,
@@ -216,22 +222,32 @@ def overview(db: Session, team: Team, user: User) -> PanelOverview:
     if token is None:
         return result
     client = CoolifyClient(dashboard, token)
-    try:
-        result.coolify_team = str(client.team().get("name") or "") or None
-        raw_servers = client.servers()
-        kinds: tuple[ResourceKind, ...] = ("applications", "databases", "services")
-        raw = {kind: client.resources(kind) for kind in kinds}
-        envs = _environment_names(client)
-    except ExternalServiceError as err:
-        result.error = str(err)
-        return result
+    kinds: tuple[ResourceKind, ...] = ("applications", "databases", "services")
+    # All at once: they don't depend on each other.
+    team_info, raw_servers, apps, databases, services, envs, vulnerabilities = settled(
+        client.team,
+        client.servers,
+        *[lambda k=k: client.resources(k) for k in kinds],
+        lambda: _environment_names(client),
+        client.vulnerabilities,
+    )
+    for part in (team_info, raw_servers, apps, databases, services, envs):
+        if isinstance(part, Exception):
+            if not isinstance(part, ExternalServiceError):
+                raise part
+            result.error = str(part)
+            return result
+    result.coolify_team = str(team_info.get("name") or "") or None
+    raw = dict(zip(kinds, (apps, databases, services), strict=True))
 
     security: dict[str, SecurityInfo | None] = {}
-    try:
-        for item in client.vulnerabilities():
+    if isinstance(vulnerabilities, ExternalServiceError):
+        result.security_error = str(vulnerabilities)
+    elif isinstance(vulnerabilities, Exception):
+        raise vulnerabilities
+    else:
+        for item in vulnerabilities:
             security[str(item.get("uuid"))] = _security(item.get("security"))
-    except ExternalServiceError as err:
-        result.security_error = str(err)
 
     result.servers = _server_infos(db, team, client, raw_servers)
     result.resources = [
@@ -386,33 +402,50 @@ def course_security(db: Session, teams: list[Team], user: User) -> list[TeamSecu
     """Every team's image-scan results and server patch status, one row per team."""
     dashboard = get_system_credential(db, "coolify_url")
     auto = can_auto_connect(db, user)
+    tokens = {team.id: get_team_credential(db, team.id, TOKEN_KEY) for team in teams}
+    clients = {
+        team_id: CoolifyClient(dashboard, token)
+        for team_id, token in tokens.items()
+        if token is not None and dashboard is not None
+    }
+
+    def read(client: CoolifyClient) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        return tuple(gather(client.vulnerabilities, client.servers))
+
+    # Every team's Coolify at once.
+    ids = list(clients)
+    fetched = dict(zip(ids, settled(*[lambda c=clients[i]: read(c) for i in ids]), strict=True))
     rows = []
     for team in teams:
-        token = get_team_credential(db, team.id, TOKEN_KEY)
         row = TeamSecurity(
             team_id=team.id,
             team_name=team.name,
-            token_set=token is not None,
-            auto_connect=token is None and auto,
+            token_set=tokens[team.id] is not None,
+            auto_connect=tokens[team.id] is None and auto,
         )
         rows.append(row)
-        if token is None or dashboard is None:
+        if team.id not in fetched:
             continue
-        client = CoolifyClient(dashboard, token)
-        try:
-            for item in client.vulnerabilities():
-                kind = KIND_FROM_TYPE.get(str(item.get("type")), "applications")
-                row.resources.append(_resource(kind, item, {}, _security(item.get("security"))))
-            row.servers = _server_infos(db, team, client, client.servers())
-        except ExternalServiceError as err:
-            row.error = str(err)
+        got = fetched[team.id]
+        if isinstance(got, ExternalServiceError):
+            row.error = str(got)
+            continue
+        if isinstance(got, Exception):
+            raise got
+        vulnerabilities, servers = got
+        for item in vulnerabilities:
+            kind = KIND_FROM_TYPE.get(str(item.get("type")), "applications")
+            row.resources.append(_resource(kind, item, {}, _security(item.get("security"))))
+        row.servers = _server_infos(db, team, clients[team.id], servers)
     return rows
 
 
 # --- server jobs (SSH) ----------------------------------------------------------
 
 
-def start_job(db: Session, team: Team, server_uuid: str, kind: str, user: User) -> ServerJob:
+def start_job(
+    db: Session, team: Team, server_uuid: str, kind: str, user: User, params: Any = None
+) -> ServerJob:
     client = client_for(db, team)
     since = datetime.now(UTC) - JOB_STALE_AFTER
     busy = db.scalar(
@@ -436,11 +469,23 @@ def start_job(db: Session, team: Team, server_uuid: str, kind: str, user: User) 
         server_uuid=server_uuid,
         server_name=str(server.get("name", "")),
         kind=kind,
+        params=json.dumps(params) if params is not None else "",
         started_by_id=user.id,
     )
     db.add(job)
     db.commit()
     return job
+
+
+def _resource_uuids(client: CoolifyClient) -> set[str]:
+    """The uuids of the team's apps, databases, and services (to recognise their parts)."""
+    uuids: set[str] = set()
+    for kind in ("applications", "databases", "services"):
+        try:
+            uuids |= {str(r["uuid"]) for r in client.resources(kind) if r.get("uuid")}
+        except ExternalServiceError:
+            continue
+    return uuids
 
 
 def run_job(job_id: int) -> None:
@@ -476,6 +521,11 @@ def run_job(job_id: int) -> None:
                         shell, log, security_only=job.kind == "patch_security"
                     )
                     result = after.summary()
+                elif job.kind == "leftovers_scan":
+                    result = leftovers.scan(shell, log, _resource_uuids(client))
+                elif job.kind == "leftovers_remove":
+                    picked = (json.loads(job.params) if job.params else {}).get("items") or []
+                    result = leftovers.remove(shell, log, picked, _resource_uuids(client))
                 else:
                     result = ssh.scan_images(shell, log)
             finally:
@@ -512,6 +562,8 @@ SSH_RETRY_AFTER_SECONDS = 30 * 60
 # (host, hash of the admin token) -> (when, message) of the last refused SSH login.
 _ssh_refusals: dict[tuple[str, str], tuple[float, str]] = {}
 WORKBENCH_TOKEN_NAME = "course-workbench"
+# Coolify's instance admin (root user), who owns teams the workbench creates.
+ROOT_USER_ID = 0
 TEAM_TOKEN_ABILITIES = ["read", "read:sensitive", "write", "deploy"]
 _IP = re.compile(r"\b(\d{1,3}(?:\.\d{1,3}){3})\b")
 
@@ -542,7 +594,11 @@ def match_coolify_team(team: Team, coolify_teams: list[dict[str, Any]]) -> dict[
     return best_match(team.name, candidates, names=lambda t: [str(t.get("name", ""))])
 
 
-def connect_team(db: Session, team: Team, user: User) -> AutoConnectResult:
+def connect_team(
+    db: Session, team: Team, user: User, *, create_named: str | None = None
+) -> AutoConnectResult:
+    """Make and save the team's Coolify token. With ``create_named``, a missing Coolify
+    team is created first, with that name (for setting up a new team's server)."""
     dashboard = get_system_credential(db, "coolify_url")
     admin_token = get_user_credential(db, user, ADMIN_TOKEN_KEY)
     if dashboard is None:
@@ -590,6 +646,16 @@ def connect_team(db: Session, team: Team, user: User) -> AutoConnectResult:
         container = ssh.coolify_container(shell)
         teams = ssh.coolify_teams(shell, container)
         match = match_coolify_team(team, teams)
+        if match is None and create_named:
+            made = ssh.create_coolify_team(
+                shell,
+                container,
+                name=create_named,
+                description="Created by Course Workbench",
+                owner_id=ROOT_USER_ID,
+            )
+            teams = ssh.coolify_teams(shell, container)
+            match = next((t for t in teams if t.get("id") == made["id"]), None)
         if match is None:
             names = ", ".join(str(t.get("name")) for t in teams if t.get("id") != 0)
             raise CoolifyError(

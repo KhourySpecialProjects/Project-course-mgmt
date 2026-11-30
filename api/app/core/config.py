@@ -54,6 +54,11 @@ class Settings(BaseSettings):
     # How long a one-time invite link stays valid, in hours (default: 7 days).
     invite_ttl_hours: int = 24 * 7
 
+    # --- Weekly upkeep -------------------------------------------------------
+    # Runs the weekly upkeep (see app/upkeep) in the API process when it's turned on
+    # in the app. Set to false on extra API replicas if you like (only one runs it anyway).
+    upkeep_scheduler: bool = True
+
     # --- Encryption ----------------------------------------------------------
     # Used to encrypt stored API keys and tokens (see app/core/crypto.py).
     # Use a long random value in production and keep it secret. If it changes,

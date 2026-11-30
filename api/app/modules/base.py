@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.credentials.service import get_system_credential, get_user_credential
 from app.credentials.spec import CredentialScope, CredentialSpec
-from app.teams.models import Team
+from app.teams.models import Team, TeamLink
 from app.users.models import User
 
 
@@ -55,9 +55,18 @@ class TeamService:
     # None if there isn't one. Fills in the "Add team" form as the name is typed, and
     # powers a card's "Find links". Same rules as ``create`` for errors.
     find: Callable[[Session, User, str], CreatedResource | None] | None = None
+    # Optional: like ``find``, but for a team that already exists, so it can use more
+    # than the name (e.g. its repositories). Used by "Find links" and the card's button.
+    find_for_team: Callable[[Session, User, Team], CreatedResource | None] | None = None
+    # Optional: a follow-up step right after a link for this service is saved (by Find
+    # links, the Add team form, the card's button, or pasting a link), e.g. joining a
+    # private Linear team so its issues can be read. Never runs while just looking.
+    # Returns a short note for the user, or None. If it raises ExternalServiceError the
+    # link is kept anyway and the step is skipped.
+    on_linked: Callable[[Session, User, Team, TeamLink], str | None] | None = None
 
     def __post_init__(self) -> None:
-        if self.create is None and self.find is None:
+        if self.create is None and self.find is None and self.find_for_team is None:
             raise ValueError("A TeamService needs a create function, a find function, or both")
 
 

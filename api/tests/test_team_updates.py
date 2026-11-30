@@ -33,7 +33,7 @@ def _repo(fake: FakeHttp, full: str, *, commits: int = 2) -> None:
     )
     fake.on(
         "GET",
-        f"{GH}/repos/{full}/commits?per_page=30&sha=main",
+        f"{GH}/repos/{full}/commits?per_page=30",
         [
             {
                 "sha": f"abc{i}def",
@@ -126,6 +126,8 @@ def test_github_updates_cover_linked_and_deployed_repos(
 
 def test_linear_updates(staff: TestClient, fake_http: FakeHttp) -> None:
     staff.put("/api/credentials/me/linear_api_key", json={"value": "lin_api_secret_value"})
+    # Linking checks whether the team is one you'd need to join (it isn't private).
+    fake_http.on("POST", "https://api.linear.app/graphql", {"data": {"team": {"private": False}}})
     team = _team(
         staff,
         [

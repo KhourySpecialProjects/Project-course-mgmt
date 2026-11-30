@@ -179,6 +179,24 @@ def test_overview_explains_what_is_missing(staff: TestClient, fake_http: FakeHtt
     assert "Settings → Advanced → API and MCP" in o["error"]
 
 
+def test_refused_address_names_the_ip_to_allow(
+    staff: TestClient, fake_http: FakeHttp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(http, "_public_ip", None)
+    team = _setup(staff)
+    refused = http.HttpError(403, {"message": "You are not allowed to access the API."})
+    fake_http.on("GET", f"{C}/team", refused)
+
+    # Without knowing its own address, it still says what to do.
+    o = staff.get(f"/api/tools/coolify/teams/{team['id']}/overview").json()
+    assert "the workbench server's public IP address to Allowed IPs" in o["error"]
+
+    fake_http.on("GET", http.PUBLIC_IP_URL, {"ip": "203.0.113.7"})
+    o = staff.get(f"/api/tools/coolify/teams/{team['id']}/overview").json()
+    assert o["error"].startswith("Coolify refused this workbench's internet address.")
+    assert "add its address, 203.0.113.7, to Allowed IPs" in o["error"]
+
+
 def test_resource_actions(staff: TestClient, fake_http: FakeHttp) -> None:
     team = _setup(staff)
     base = f"/api/tools/coolify/teams/{team['id']}/resources"

@@ -39,6 +39,9 @@ import {
   IconPlayerPlay,
   IconPlayerStop,
   IconRefresh,
+  IconServer,
+  IconSearch,
+  IconRocket,
   IconRotateClockwise,
   IconScan,
   IconShieldCheck,
@@ -49,6 +52,9 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useAuth } from "@/components/AuthProvider";
+import { LeftoversView } from "@/modules/coolify/Leftovers";
+import { NewAppDialog } from "@/modules/coolify/NewAppDialog";
+import { SetupServerDialog } from "@/modules/coolify/SetupServerDialog";
 import { api } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 import { apiKeysPath } from "@/lib/paths";
@@ -107,6 +113,9 @@ export function CoolifyTeamPanel({
   const [version, setVersion] = useState(0);
   const [view, setView] = useState<{ kind: View; resource: CoolifyResource } | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
+  const [newApp, setNewApp] = useState(false);
+  const [settingUp, setSettingUp] = useState(false);
+  const { user } = useAuth();
   const [confirming, setConfirming] = useState(false);
   const reload = useCallback(() => setVersion((v) => v + 1), []);
 
@@ -214,6 +223,20 @@ export function CoolifyTeamPanel({
           </Text>
         </div>
         <Group gap="xs">
+          {user?.is_superuser && (
+            <Button
+              variant="default"
+              leftSection={<IconServer size={16} />}
+              onClick={() => setSettingUp(true)}
+            >
+              {data.servers.length > 0 ? "Add a server" : "Set up server"}
+            </Button>
+          )}
+          {data.token_set && !data.error && (
+            <Button leftSection={<IconRocket size={16} />} onClick={() => setNewApp(true)}>
+              New app
+            </Button>
+          )}
           <Button variant="default" leftSection={<IconRefresh size={16} />} onClick={reload}>
             Refresh
           </Button>
@@ -232,6 +255,31 @@ export function CoolifyTeamPanel({
         </Group>
       </Group>
 
+      {settingUp && (
+        <SetupServerDialog
+          teamId={teamId}
+          teamName={data.team_name}
+          existing={
+            data.servers.length > 0 ? `${data.servers[0].name}, ${data.servers[0].ip}` : undefined
+          }
+          onClose={(changed) => {
+            setSettingUp(false);
+            if (changed) reload();
+          }}
+        />
+      )}
+      {newApp && (
+        <NewAppDialog
+          opened
+          onClose={() => {
+            setNewApp(false);
+            reload();
+          }}
+          teams={[{ id: teamId, name: data.team_name }]}
+          only={teamId}
+        />
+      )}
+
       <TokenCard
         teamId={teamId}
         teamName={data.team_name}
@@ -248,7 +296,7 @@ export function CoolifyTeamPanel({
 
       {data.token_set && !data.error && (
         <>
-          <Stack gap="sm">
+          <Stack gap="sm" id="servers" style={{ scrollMarginTop: 80 }}>
             <Title order={4}>Servers</Title>
             {data.servers.length === 0 ? (
               <Text size="sm" c="dimmed">
@@ -269,7 +317,7 @@ export function CoolifyTeamPanel({
             )}
           </Stack>
 
-          <Stack gap="sm">
+          <Stack gap="sm" id="apps" style={{ scrollMarginTop: 80 }}>
             <Group justify="space-between">
               <Title order={4}>Apps, databases, and services</Title>
               {data.security_error && (
@@ -710,6 +758,12 @@ function ServerCard({
                 <Menu.Item leftSection={<IconBrush size={14} />} onClick={cleanup}>
                   Docker cleanup
                 </Menu.Item>
+                <Menu.Item
+                  leftSection={<IconSearch size={14} />}
+                  onClick={() => start("leftovers_scan")}
+                >
+                  Find leftovers (old networks, stopped stacks, Dokploy)
+                </Menu.Item>
                 {check && (
                   <Menu.Item
                     leftSection={<IconFileText size={14} />}
@@ -730,7 +784,20 @@ function ServerCard({
         title={server.name}
         size="lg"
       >
-        {shownJob && <JobDetails job={shownJob} />}
+        {shownJob &&
+          (shownJob.kind === "leftovers_scan" && shownJob.status === "succeeded" ? (
+            <LeftoversView
+              teamId={teamId}
+              serverUuid={server.uuid}
+              job={shownJob}
+              onStarted={(j) => {
+                setJob(j);
+                setShownJob(null);
+              }}
+            />
+          ) : (
+            <JobDetails job={shownJob} />
+          ))}
       </Modal>
     </Card>
   );

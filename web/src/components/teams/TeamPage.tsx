@@ -23,22 +23,52 @@ import {
   IconUsers,
 } from "@tabler/icons-react";
 import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { TeamStatusLine } from "@/components/teams/TeamCard";
 import { TeamMembers } from "@/components/teams/TeamMembers";
 import { TeamUpdates } from "@/components/teams/TeamUpdates";
 import { api } from "@/lib/api";
+import type { TeamTab } from "@/lib/teamLinks";
 import type { CourseSummary, Team } from "@/lib/types";
 import { CoolifyTeamPanel } from "@/modules/coolify/CoolifyTeamPanel";
 import { ToolIcon } from "@/modules/registry";
 
-type Tab = "overview" | "updates" | "coolify";
+const TABS: TeamTab[] = ["overview", "updates", "coolify"];
 
 export function TeamPage({ teamId }: { teamId: number }) {
   const [team, setTeam] = useState<Team | null | undefined>(null);
   const [summary, setSummary] = useState<CourseSummary | null>(null);
-  const [tab, setTab] = useState<Tab>("overview");
+  // The tab and the section to scroll to come from the link, e.g. a team card's
+  // "1 update available" opens ?tab=coolify&focus=apps.
+  const params = useSearchParams();
+  const router = useRouter();
+  const pathname = usePathname();
+  const asked = params.get("tab") as TeamTab | null;
+  const tab: TeamTab = asked && TABS.includes(asked) ? asked : "overview";
+  // Tabs stay loaded once opened, so switching back is instant (no reload).
+  const [visited, setVisited] = useState<TeamTab[]>([tab]);
+  if (!visited.includes(tab)) setVisited([...visited, tab]);
+  const focus = params.get("focus");
+
+  function setTab(next: TeamTab) {
+    router.replace(next === "overview" ? pathname : `${pathname}?tab=${next}`, { scroll: false });
+  }
+
+  // Scroll to the section once it's on the page (the tabs load their data first).
+  useEffect(() => {
+    if (!focus) return;
+    let tries = 0;
+    const timer = window.setInterval(() => {
+      const el = document.getElementById(focus);
+      if (el || ++tries > 40) {
+        window.clearInterval(timer);
+        el?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [focus, tab, team]);
 
   useEffect(() => {
     api
@@ -78,7 +108,7 @@ export function TeamPage({ teamId }: { teamId: number }) {
         </Text>
       </div>
 
-      <Tabs value={tab} onChange={(v) => setTab((v as Tab) ?? "overview")}>
+      <Tabs value={tab} onChange={(v) => setTab((v as TeamTab) ?? "overview")}>
         <Tabs.List>
           <Tabs.Tab value="overview" leftSection={<IconUsers size={16} />}>
             Overview
@@ -133,11 +163,11 @@ export function TeamPage({ teamId }: { teamId: number }) {
         </Tabs.Panel>
 
         <Tabs.Panel value="updates" pt="md">
-          {tab === "updates" && <TeamUpdates teamId={team.id} embedded />}
+          {visited.includes("updates") && <TeamUpdates teamId={team.id} embedded />}
         </Tabs.Panel>
 
         <Tabs.Panel value="coolify" pt="md">
-          {tab === "coolify" && <CoolifyTeamPanel teamId={team.id} embedded />}
+          {visited.includes("coolify") && <CoolifyTeamPanel teamId={team.id} embedded />}
         </Tabs.Panel>
       </Tabs>
     </Stack>

@@ -10,6 +10,7 @@ from app.credentials.models import Credential
 from app.invites.models import Invite
 from app.modules.coolify.models import ServerJob
 from app.teams.models import Team, TeamCredential, TeamLink, TeamMember
+from app.upkeep.models import UpkeepRun, UpkeepSettings
 from app.users.models import User
 
 __all__ = [
@@ -22,5 +23,7 @@ __all__ = [
     "TeamCredential",
     "TeamLink",
     "TeamMember",
+    "UpkeepRun",
+    "UpkeepSettings",
     "User",
 ]

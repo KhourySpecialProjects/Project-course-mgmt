@@ -21,6 +21,7 @@ from app.auth.dependencies import CurrentUser, require_user
 from app.core.db import DbSession
 from app.core.http import ExternalServiceError
 from app.core.naming import best_match, slugify
+from app.core.parallel import settled
 from app.credentials.service import get_system_credential, get_user_credential
 from app.credentials.spec import CredentialScope, CredentialSpec
 from app.modules.base import CreatedResource, TeamService, ToolModule, ToolStatus, status_for
@@ -73,7 +74,7 @@ class RepoUpdates(BaseModel):
     recent_merged: list[Pull] = []
 
 
-def _team_repos(db: Session, team: Team) -> dict[str, str]:
+def team_repos(db: Session, team: Team) -> dict[str, str]:
     """owner/name -> why it's included: the card's GitHub link, then Coolify's deploy repos."""
     repos: dict[str, str] = {}
     link = next((link for link in team.links if link.service_id == "github"), None)
@@ -92,17 +93,22 @@ def _team_repos(db: Session, team: Team) -> dict[str, str]:
 
 def team_updates(db: Session, user: User, team: Team) -> list[RepoUpdates]:
     token = get_user_credential(db, user, "github_token")
+    repos = team_repos(db, team)
+    if token is None:
+        return [
+            RepoUpdates(full_name=full, source=source, error="Add your GitHub token.")
+            for full, source in repos.items()
+        ]
+    # Every repository at once.
+    results = settled(*[lambda f=full: client.repo_activity(token, f) for full in repos])
     out = []
-    for full, source in _team_repos(db, team).items():
-        if token is None:
-            out.append(RepoUpdates(full_name=full, source=source, error="Add your GitHub token."))
-            continue
-        try:
-            data = client.repo_activity(token, full)
-        except ExternalServiceError as err:
-            out.append(RepoUpdates(full_name=full, source=source, error=str(err)))
-            continue
-        out.append(RepoUpdates.model_validate({**data, "source": source}))
+    for (full, source), data in zip(repos.items(), results, strict=True):
+        if isinstance(data, ExternalServiceError):
+            out.append(RepoUpdates(full_name=full, source=source, error=str(data)))
+        elif isinstance(data, Exception):
+            raise data
+        else:
+            out.append(RepoUpdates.model_validate({**data, "source": source}))
     return out
 
 
@@ -157,9 +163,23 @@ def find_team_repo(db: Session, user: User, team_name: str) -> CreatedResource |
     return _resource(repo, existed=True) if repo else None
 
 
+def find_project_repo(db: Session, user: User, team: Team) -> CreatedResource | None:
+    """The team's project: the repository its Coolify apps deploy from, if there is one
+    (that's the code it's actually building), else the org's repo named after the team."""
+    from app.modules.coolify.service import deployed_repos
+
+    token, _ = _settings(db, user)
+    for full in deployed_repos(db, team):
+        owner, _, name = full.partition("/")
+        repo = client.get_repo(token, owner, name)
+        if repo is not None:
+            return _resource(repo, existed=True)
+    return find_team_repo(db, user, team.name)
+
+
 def create_team_repo(db: Session, user: User, team: Team) -> CreatedResource:
     """Link the org's repository named after the team, creating it if it doesn't exist."""
-    found = find_team_repo(db, user, team.name)
+    found = find_project_repo(db, user, team)
     if found is not None:
         return found
     token, org = _settings(db, user)
@@ -199,12 +219,13 @@ module = ToolModule(
     team_service=TeamService(
         resource_name="repository",
         summary=(
-            "Creates a private repository named after the team in the course's GitHub "
-            "organization (Team Alpha becomes team-alpha). If the organization already has "
-            "the team's repository (e.g. BeforeDawnArchitecturePatterns for Before Dawn), "
-            "it's linked instead."
+            "Links the team's project repository: the one its Coolify apps deploy from, or "
+            "else the organization's repository named after the team. If there's neither, "
+            "creates a private repository named after the team (Team Alpha becomes "
+            "team-alpha)."
         ),
         create=create_team_repo,
         find=find_team_repo,
+        find_for_team=find_project_repo,
     ),
 )

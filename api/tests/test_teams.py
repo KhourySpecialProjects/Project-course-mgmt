@@ -133,7 +133,7 @@ def test_deleting_a_team_deletes_its_links(staff: TestClient) -> None:
 
 def test_services_list_github_linear_and_coolify(staff: TestClient) -> None:
     services = staff.get("/api/teams/services").json()
-    assert [s["id"] for s in services] == ["github", "linear", "coolify"]
+    assert [s["id"] for s in services] == ["github", "linear", "coolify", "repopulse"]
     github = services[0]
     assert github["resource_name"] == "repository"
     assert github["configured"] is False
@@ -461,7 +461,7 @@ def test_lookup_finds_existing_things_by_name(staff: TestClient, fake_http: Fake
     result = r.json()
     assert result["name"] == "Team Alpha"
     assert result["name_taken"] is False
-    github, linear, coolify = result["services"]
+    github, linear, coolify, _repopulse = result["services"]
     assert github == {
         "service_id": "github",
         "configured": True,
@@ -493,7 +493,7 @@ def test_lookup_reports_each_service_separately(staff: TestClient, fake_http: Fa
 
     result = staff.get("/api/teams/lookup", params={"name": "team alpha"}).json()
     assert result["name_taken"] is True
-    github, linear, coolify = result["services"]
+    github, linear, coolify, _repopulse = result["services"]
     assert github["configured"] is False
     assert github["error"] == (
         "Add the GitHub personal access token and GitHub organization in System settings."
@@ -546,6 +546,11 @@ def test_find_links_connects_what_already_exists(staff: TestClient, fake_http: F
         "github": ("linked", "Linked cs-course/BeforeDawnArchitecturePatterns."),
         "linear": ("not_found", "No Linear team found for Before Dawn."),
         "coolify": ("linked", "Linked BeforeDawn · 203.0.113.2."),
+        "repopulse": (
+            "not_set_up",
+            "Add the RepoPulse address, RepoPulse email, and RepoPulse password in System "
+            "settings.",
+        ),
     }
     links = {x["service_id"]: x["label"] for x in r.json()["team"]["links"]}
     assert links == {
@@ -562,6 +567,7 @@ def test_find_links_connects_what_already_exists(staff: TestClient, fake_http: F
         "already_linked",
         "not_found",
         "already_linked",
+        "not_set_up",
     ]
     assert len(again["team"]["links"]) == 2
 

@@ -99,6 +99,9 @@ export const JOB_LABELS: Record<string, string> = {
   patch_security: "Security updates",
   patch_all: "All updates",
   image_scan: "Container scan",
+  leftovers_scan: "Leftovers scan",
+  leftovers_remove: "Removing leftovers",
+  setup_server: "Server setup",
 };
 
 /** Keeps a running job up to date until it finishes, then calls onDone once. */
