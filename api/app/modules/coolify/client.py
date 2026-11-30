@@ -24,7 +24,15 @@ API_OFF = (
     "Coolify's API is turned off. In Coolify, open Settings → Advanced → API and MCP and "
     "turn on API access."
 )
-TOKEN_PERMISSIONS = "read, read:sensitive, write, and deploy"
+TOKEN_PERMISSIONS = "read, read:sensitive, write, deploy, and delete"
+
+
+class MissingPermissionError(ExternalServiceError):
+    """The team's token lacks a permission (e.g. one Coolify added later, like delete)."""
+
+
+def is_missing_permission(status: int, body: object) -> bool:
+    return status == 403 and "missing required permissions" in str(body).lower()
 
 
 def dashboard_url(saved: str) -> str:
@@ -101,6 +109,11 @@ class CoolifyClient:
                 "Coolify refused this workbench's internet address. In Coolify, open Settings → "
                 f"Advanced → API and MCP and add {address} to Allowed IPs. (Running the "
                 "workbench on a laptop? Its address changes with the network you're on.)"
+            )
+        if err.status == 403 and "missing required permissions" in detail.lower():
+            return MissingPermissionError(
+                f"This team's Coolify token isn't allowed to do that ({detail}). Give the token "
+                f"the {TOKEN_PERMISSIONS} permissions."
             )
         if err.status == 403:
             return ExternalServiceError(

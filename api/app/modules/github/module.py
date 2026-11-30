@@ -164,12 +164,15 @@ def find_team_repo(db: Session, user: User, team_name: str) -> CreatedResource |
 
 
 def find_project_repo(db: Session, user: User, team: Team) -> CreatedResource | None:
-    """The team's project: the repository its Coolify apps deploy from, if there is one
-    (that's the code it's actually building), else the org's repo named after the team."""
+    """The team's project: the course organization's repository its Coolify apps deploy
+    from, if there is one (that's the code it's building), else the org's repo named after
+    the team."""
     from app.modules.coolify.service import deployed_repos
+    from app.teams.roster import course_repos
 
     token, _ = _settings(db, user)
-    for full in deployed_repos(db, team):
+    # Only the course organization's: a team may also deploy a public example.
+    for full in course_repos(db, deployed_repos(db, team)):
         owner, _, name = full.partition("/")
         repo = client.get_repo(token, owner, name)
         if repo is not None:

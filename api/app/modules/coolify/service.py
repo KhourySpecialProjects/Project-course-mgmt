@@ -9,14 +9,17 @@ import hashlib
 import json
 import logging
 import re
+import threading
 import time
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
 from fastapi import status
-from sqlalchemy import select
+from sqlalchemy import and_, func, select, update
 from sqlalchemy.orm import Session
 
 from app.core.db import SessionLocal
@@ -57,7 +60,51 @@ logger = logging.getLogger(__name__)
 
 TOKEN_KEY = "coolify_team_token"
 # A job still "running" after this long was cut off (e.g. the API restarted).
-JOB_STALE_AFTER = timedelta(hours=3)
+# A running job sends a heartbeat every HEARTBEAT_SECONDS; one that's been quiet for
+# JOB_STALE_AFTER was interrupted (the workbench restarted) and no longer blocks anything.
+HEARTBEAT_SECONDS = 30
+JOB_STALE_AFTER = timedelta(minutes=3)
+
+
+def job_is_running(job: ServerJob) -> bool:
+    last = job.heartbeat_at or job.created_at
+    return job.status == "running" and last > datetime.now(UTC) - JOB_STALE_AFTER
+
+
+def running_jobs() -> Any:
+    """A WHERE clause for jobs that are really still running."""
+    since = datetime.now(UTC) - JOB_STALE_AFTER
+    return and_(
+        ServerJob.status == "running",
+        func.coalesce(ServerJob.heartbeat_at, ServerJob.created_at) > since,
+    )
+
+
+@contextmanager
+def heartbeat(job_id: int) -> Iterator[None]:
+    """Keep the job's heartbeat going (from its own thread) while the block runs."""
+    stop = threading.Event()
+
+    def beat() -> None:
+        while not stop.wait(HEARTBEAT_SECONDS):
+            try:
+                with SessionLocal() as s:
+                    s.execute(
+                        update(ServerJob)
+                        .where(ServerJob.id == job_id)
+                        .values(heartbeat_at=datetime.now(UTC))
+                    )
+                    s.commit()
+            except Exception:
+                logger.exception("Heartbeat for job %s failed", job_id)
+
+    threading.Thread(target=beat, name=f"job-{job_id}-heartbeat", daemon=True).start()
+    try:
+        yield
+    finally:
+        stop.set()
+
+
 PATCH_KINDS = ("patch_check", "patch_security", "patch_all")
 KIND_FROM_TYPE: dict[str, ResourceKind] = {
     "application": "applications",
@@ -136,7 +183,7 @@ def _resource(
 def job_read(db: Session, job: ServerJob) -> JobRead:
     status_ = job.status
     error = job.error
-    if status_ == "running" and job.created_at < datetime.now(UTC) - JOB_STALE_AFTER:
+    if status_ == "running" and not job_is_running(job):
         status_, error = "failed", "This job was interrupted (the workbench restarted)."
     started_by = db.get(User, job.started_by_id) if job.started_by_id else None
     try:
@@ -447,14 +494,7 @@ def start_job(
     db: Session, team: Team, server_uuid: str, kind: str, user: User, params: Any = None
 ) -> ServerJob:
     client = client_for(db, team)
-    since = datetime.now(UTC) - JOB_STALE_AFTER
-    busy = db.scalar(
-        select(ServerJob).where(
-            ServerJob.server_uuid == server_uuid,
-            ServerJob.status == "running",
-            ServerJob.created_at > since,
-        )
-    )
+    busy = db.scalar(select(ServerJob).where(ServerJob.server_uuid == server_uuid, running_jobs()))
     if busy is not None:
         raise CoolifyError(
             "Something is already running on this server. Wait for it to finish.",
@@ -471,6 +511,7 @@ def start_job(
         kind=kind,
         params=json.dumps(params) if params is not None else "",
         started_by_id=user.id,
+        heartbeat_at=datetime.now(UTC),
     )
     db.add(job)
     db.commit()
@@ -502,42 +543,43 @@ def run_job(job_id: int) -> None:
             job.log = "\n".join(lines)
             db.commit()
 
-        try:
-            client = client_for(db, team)
-            server = client.server(job.server_uuid)
-            target = ssh.SshTarget(
-                host=str(server.get("ip", "")),
-                port=int(server.get("port") or 22),
-                user=str(server.get("user") or "root"),
-                private_keys=client.private_keys(),
-            )
-            log(f"Connecting to {target.user}@{target.host} with Coolify's SSH key...")
-            shell = ssh.connect(target)
+        with heartbeat(job_id):
             try:
-                if job.kind == "patch_check":
-                    result: dict[str, Any] = ssh.check_patches(shell, log).summary()
-                elif job.kind in ("patch_security", "patch_all"):
-                    after = ssh.apply_patches(
-                        shell, log, security_only=job.kind == "patch_security"
-                    )
-                    result = after.summary()
-                elif job.kind == "leftovers_scan":
-                    result = leftovers.scan(shell, log, _resource_uuids(client))
-                elif job.kind == "leftovers_remove":
-                    picked = (json.loads(job.params) if job.params else {}).get("items") or []
-                    result = leftovers.remove(shell, log, picked, _resource_uuids(client))
-                else:
-                    result = ssh.scan_images(shell, log)
-            finally:
-                shell.close()
-            job.result = json.dumps(result)
-            job.status = "succeeded"
-            log("Done.")
-        except (ExternalServiceError, CoolifyError) as err:
-            job.status, job.error = "failed", str(err)
-        except Exception as err:
-            logger.exception("Server job %s failed", job_id)
-            job.status, job.error = "failed", f"Unexpected error: {err}"
+                client = client_for(db, team)
+                server = client.server(job.server_uuid)
+                target = ssh.SshTarget(
+                    host=str(server.get("ip", "")),
+                    port=int(server.get("port") or 22),
+                    user=str(server.get("user") or "root"),
+                    private_keys=client.private_keys(),
+                )
+                log(f"Connecting to {target.user}@{target.host} with Coolify's SSH key...")
+                shell = ssh.connect(target)
+                try:
+                    if job.kind == "patch_check":
+                        result: dict[str, Any] = ssh.check_patches(shell, log).summary()
+                    elif job.kind in ("patch_security", "patch_all"):
+                        after = ssh.apply_patches(
+                            shell, log, security_only=job.kind == "patch_security"
+                        )
+                        result = after.summary()
+                    elif job.kind == "leftovers_scan":
+                        result = leftovers.scan(shell, log, _resource_uuids(client))
+                    elif job.kind == "leftovers_remove":
+                        picked = (json.loads(job.params) if job.params else {}).get("items") or []
+                        result = leftovers.remove(shell, log, picked, _resource_uuids(client))
+                    else:
+                        result = ssh.scan_images(shell, log)
+                finally:
+                    shell.close()
+                job.result = json.dumps(result)
+                job.status = "succeeded"
+                log("Done.")
+            except (ExternalServiceError, CoolifyError) as err:
+                job.status, job.error = "failed", str(err)
+            except Exception as err:
+                logger.exception("Server job %s failed", job_id)
+                job.status, job.error = "failed", f"Unexpected error: {err}"
         job.finished_at = datetime.now(UTC)
         db.commit()
 
@@ -564,7 +606,7 @@ _ssh_refusals: dict[tuple[str, str], tuple[float, str]] = {}
 WORKBENCH_TOKEN_NAME = "course-workbench"
 # Coolify's instance admin (root user), who owns teams the workbench creates.
 ROOT_USER_ID = 0
-TEAM_TOKEN_ABILITIES = ["read", "read:sensitive", "write", "deploy"]
+TEAM_TOKEN_ABILITIES = ["read", "read:sensitive", "write", "deploy", "delete"]
 _IP = re.compile(r"\b(\d{1,3}(?:\.\d{1,3}){3})\b")
 
 

@@ -535,6 +535,34 @@ def test_one_job_at_a_time_per_server(staff: TestClient, fake_http: FakeHttp, db
     assert r.status_code == 409
 
 
+def test_an_interrupted_job_stops_blocking_its_server(
+    staff: TestClient, fake_http: FakeHttp, db: Any
+) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from app.modules.coolify.models import ServerJob
+
+    team = _setup(staff)
+    _fake_coolify(fake_http)
+    quiet = datetime.now(UTC) - timedelta(minutes=10)
+    stuck = ServerJob(
+        team_id=team["id"],
+        server_uuid="srv1",
+        kind="image_scan",
+        status="running",
+        heartbeat_at=quiet,
+    )
+    db.add(stuck)
+    db.commit()
+    shown = staff.get(f"/api/tools/coolify/teams/{team['id']}/jobs/{stuck.id}").json()
+    assert shown["status"] == "failed"
+    assert "interrupted" in shown["error"]
+    r = staff.post(
+        f"/api/tools/coolify/teams/{team['id']}/servers/srv1/jobs", json={"kind": "leftovers_scan"}
+    )
+    assert r.status_code == 202, r.text
+
+
 def test_parse_apt_upgradable() -> None:
     updates = ssh.parse_apt_upgradable(APT_LIST)
     assert [(u.package, u.security) for u in updates] == [
@@ -659,7 +687,7 @@ def test_team_is_connected_automatically(
         "team_id": 3,
         "user_id": 0,
         "name": "course-workbench",
-        "abilities": ["read", "read:sensitive", "write", "deploy"],
+        "abilities": ["read", "read:sensitive", "write", "deploy", "delete"],
     }
     creds = staff.get(f"/api/teams/{team['id']}/credentials").json()
     assert next(c for c in creds if c["key"] == "coolify_team_token")["is_set"] is True
@@ -812,3 +840,37 @@ def test_advanced_api_reads_for_anyone_writes_for_superusers(
     assert client.post(url, json={"path": "/databases/db1/backups"}).json()["status"] == 200
     r = client.post(url, json={"method": "DELETE", "path": "/databases/db1"})
     assert r.status_code == 403
+
+
+def test_a_token_missing_a_permission_is_replaced_and_the_action_retried(
+    staff: TestClient, fake_http: FakeHttp, coolify_server: FakeCoolifyServer
+) -> None:
+    team = _admin_setup(staff, fake_http, "Before Dawn", "BeforeDawn · 167.99.6.42")
+    staff.put(
+        f"/api/teams/{team['id']}/credentials/coolify_team_token",
+        json={"value": "6|old-token-without-delete"},
+    )
+    url = f"{C}/applications/app1/envs/e1"
+    tokens_used: list[str] = []
+
+    def delete(_: Any) -> Any:
+        auth = fake_http.calls[-1][3]["Authorization"]
+        tokens_used.append(auth)
+        if "old-token" in auth:
+            raise http.HttpError(403, {"message": "Missing required permissions: delete"})
+        return {"message": "Environment variable deleted."}
+
+    fake_http.on("DELETE", url, delete)
+    fake_http.on("GET", f"{C}/applications/app1/envs", [])
+    r = staff.delete(f"/api/tools/coolify/teams/{team['id']}/applications/app1/envs/e1")
+    assert r.status_code == 200, r.text
+    # The old token was refused, a new one (with delete) was made, and the retry worked.
+    assert tokens_used == ["Bearer 6|old-token-without-delete", "Bearer 7|made-for-team-3"]
+    assert "delete" in coolify_server.created[0]["abilities"]
+
+
+def test_scan_output_with_extra_messages_still_reads() -> None:
+    report = '{"matches": []}'
+    noisy = f"Unable to find image locally\n{report}\nsome trailing message {{not json"
+    assert ssh._first_json_object(noisy) == {"matches": []}
+    assert ssh._first_json_object("no json here") is None

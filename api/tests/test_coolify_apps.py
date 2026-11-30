@@ -5,6 +5,7 @@ from urllib.parse import urlencode
 
 from fastapi.testclient import TestClient
 
+from app.core import http
 from tests.conftest import FakeHttp
 from tests.test_coolify_panel import _setup
 
@@ -115,6 +116,8 @@ def test_a_repo_the_github_app_cant_read_is_added_as_public(
 ) -> None:
     team = _setup(staff)
     _coolify(fake_http, readable=[])
+    # GitHub hides it from anyone without access: it's private (or doesn't exist).
+    fake_http.on("GET", "https://api.github.com/repos/org/starter", http.HttpError(404))
     spec = {
         **SPEC,
         "repo_source": "url",
@@ -199,3 +202,18 @@ def test_dns_records(staff: TestClient, fake_http: FakeHttp) -> None:
     assert r.status_code == 502
     assert r.json()["detail"] == "A record with that name already exists. Remove it first."
     assert "dh-secret-key" not in r.text
+
+
+def test_a_public_repo_gets_no_warning(staff: TestClient, fake_http: FakeHttp) -> None:
+    team = _setup(staff)
+    _coolify(fake_http, readable=[])
+    fake_http.on("GET", "https://api.github.com/repos/org/starter", {"private": False})
+    spec = {
+        **SPEC,
+        "repo_source": "url",
+        "repo_url": "https://github.com/org/starter",
+        "domain": "",
+    }
+    r = staff.post(f"/api/tools/coolify/teams/{team['id']}/apps", json=spec)
+    assert r.status_code == 201, r.text
+    assert (r.json()["source"], r.json()["notes"]) == ("public", [])

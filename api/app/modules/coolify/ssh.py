@@ -243,6 +243,19 @@ def summarize_grype(image: str, report: dict[str, Any], *, keep: int = 50) -> di
     }
 
 
+def _first_json_object(text: str) -> Any:
+    """The first JSON object in ``text``, ignoring anything printed before or after it."""
+    decoder = json.JSONDecoder()
+    start = text.find("{")
+    while start >= 0:
+        try:
+            value, _ = decoder.raw_decode(text, start)
+            return value
+        except ValueError:
+            start = text.find("{", start + 1)
+    return None
+
+
 def scan_images(shell: Shell, log: Callable[[str], None]) -> dict[str, Any]:
     code, out = shell.run("docker ps --format '{{.Image}}'", timeout=60)
     if code != 0:
@@ -250,6 +263,18 @@ def scan_images(shell: Shell, log: Callable[[str], None]) -> dict[str, Any]:
     images = sorted({line.strip() for line in out.splitlines() if line.strip()})
     images = [i for i in images if not i.startswith("anchore/grype")]
     log(f"{len(images)} running image(s): {', '.join(images) or 'none'}")
+    # Get the scanner first, so its download messages don't end up in the first result.
+    code, out = shell.run(f"docker pull -q {GRYPE_IMAGE}", timeout=900)
+    if code != 0:
+        raise ExternalServiceError(f"Couldn't download the scanner ({GRYPE_IMAGE}):\n{out[-500:]}")
+    # Bring its vulnerability database up to date first, so the image scans don't each
+    # wait for it.
+    log("Updating the scanner's vulnerability database...")
+    code, out = shell.run(
+        f"docker run --rm -v workbench-grype-db:/root/.cache/grype {GRYPE_IMAGE} db update", 900
+    )
+    last = out.strip().splitlines()[-1:] if out.strip() else []
+    log(f"  {'done' if code == 0 else f'failed (exit {code})'}{': ' + last[0] if last else ''}")
     results = []
     for image in images:
         log(f"Scanning {image}...")
@@ -259,11 +284,7 @@ def scan_images(shell: Shell, log: Callable[[str], None]) -> dict[str, Any]:
             f"{shlex.quote(image)} -o json -q"
         )
         code, out = shell.run(command, timeout=1800)
-        start = out.find("{")
-        try:
-            report = json.loads(out[start:]) if code == 0 and start >= 0 else None
-        except ValueError:
-            report = None
+        report = _first_json_object(out) if code == 0 else None
         if not isinstance(report, dict):
             log(f"  couldn't scan {image}: {out[-500:].strip()}")
             results.append({"image": image, "error": out[-500:].strip() or f"exit {code}"})

@@ -14,6 +14,7 @@ nothing typed by hand is overwritten.
 """
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from sqlalchemy import select
@@ -191,6 +192,18 @@ def _coolify(db: Session, team: Team) -> list[Person]:
 _github_people: dict[str, tuple[str, str, str]] = {}
 
 
+def course_repos(db: Session, repos: Iterable[str]) -> list[str]:
+    """The "owner/name" repositories that belong to the course's GitHub organization."""
+    from app.credentials.service import get_system_credential
+    from app.modules.github.module import org_name
+
+    org = get_system_credential(db, "github_org")
+    if org is None:
+        return []
+    owner = org_name(org).lower()
+    return [r for r in repos if r.split("/", 1)[0].lower() == owner]
+
+
 def _github(db: Session, user: User, team: Team) -> list[Person]:
     """Contributors to the team's project repository (bots left out)."""
     from app.modules.coolify.service import deployed_repos, github_repo
@@ -199,11 +212,13 @@ def _github(db: Session, user: User, team: Team) -> list[Person]:
     token = get_user_credential(db, user, "github_token")
     if token is None:
         return []
-    repos = list(deployed_repos(db, team))
+    # Only the course organization's repositories: a team may also deploy a public
+    # example or template, whose contributors aren't its students.
+    repos = course_repos(db, deployed_repos(db, team))
     link = next((x for x in team.links if x.service_id == "github"), None)
     linked = github_repo(link.url.split("github.com/", 1)[-1]) if link else None
     if not repos and linked:
-        repos = [linked]
+        repos = course_repos(db, [linked])
     people = []
     for full in repos[:2]:
         try:
@@ -252,12 +267,9 @@ def discover(db: Session, user: User, teams: list[Team]) -> dict[int, list[Perso
             if _is_person(p):
                 _merge(people, p)
         people = _merge_loose(people)
-        # A contributor nobody else knows, with only a username, is too unsure to add.
-        found[team.id] = [
-            p
-            for p in people
-            if p.sources != {"github"} or p.email or not _looks_like_username(p.name)
-        ]
+        # GitHub only fills in details: a contributor nobody else knows (not in the team's
+        # Linear or Coolify) isn't added as a student.
+        found[team.id] = [p for p in people if p.sources != {"github"}]
     # Professors and TAs are in (nearly) every team; students are in one.
     if len(teams) >= 3:
         cutoff = max(3, (len(teams) + 1) // 2)

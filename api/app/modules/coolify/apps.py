@@ -21,6 +21,7 @@ from fastapi import status
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
+from app.core import http
 from app.core.http import ExternalServiceError
 from app.core.naming import slugify
 from app.modules.coolify.client import CoolifyClient
@@ -164,6 +165,15 @@ def _github_app(client: CoolifyClient, repo: str) -> str | None:
     return None
 
 
+def _is_public(repo: str) -> bool:
+    """Whether anyone can read the GitHub repository (GitHub hides private ones)."""
+    try:
+        data = http.request_json("GET", f"https://api.github.com/repos/{repo}", timeout=10)
+    except http.HttpError:
+        return False
+    return isinstance(data, dict) and data.get("private") is False
+
+
 def _existing(client: CoolifyClient, name: str, repo: str) -> str | None:
     for app in client.resources("applications"):
         same_repo = (
@@ -229,7 +239,7 @@ def create_app(db: Session, team: Team, spec: AppSpec) -> AppCreated:
             body["git_repository"] = url
             created = client.create_application("public", body)
             source = "public"
-            if is_github:
+            if is_github and not _is_public(repo):
                 notes.append(
                     f"{team.name}'s GitHub App in Coolify can't read {repo}, so it was added "
                     "as a public repository. If it's private, the build will fail until the "

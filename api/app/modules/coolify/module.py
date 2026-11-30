@@ -19,6 +19,7 @@ Two ways in:
 Endpoints are under /api/tools/coolify; see service.py for what each does.
 """
 
+from collections.abc import Callable
 from typing import Annotated, NoReturn
 from urllib.parse import urlsplit
 
@@ -34,6 +35,7 @@ from app.credentials.service import get_system_credential, get_user_credential
 from app.credentials.spec import CredentialScope, CredentialSpec
 from app.modules.base import CreatedResource, TeamService, ToolModule, ToolStatus, status_for
 from app.modules.coolify import apps, servers, service
+from app.modules.coolify.client import MissingPermissionError, is_missing_permission
 from app.modules.coolify.schemas import (
     ActionResult,
     ApiRequest,
@@ -119,6 +121,18 @@ def _team(db: Session, team_id: int) -> Team:
 Failure = (CoolifyError, ExternalServiceError)
 
 
+def _refreshing[T](db: Session, user: User, team: Team, call: Callable[[], T]) -> T:
+    """Run ``call``. If the team's token lacks a permission the workbench uses (say Coolify
+    added one, like delete), make the team a new token with all of them, then try again."""
+    try:
+        return call()
+    except MissingPermissionError:
+        if not service.can_auto_connect(db, user):
+            raise
+        service.connect_team(db, team, user)
+        return call()
+
+
 @router.get("/security", response_model=list[TeamSecurity])
 def course_security(user: CurrentUser, db: DbSession) -> list[TeamSecurity]:
     """Every team's image-scan results and server patch status."""
@@ -152,22 +166,33 @@ def connect_team(team_id: int, user: CurrentUser, db: DbSession) -> AutoConnectR
 @router.post(
     "/teams/{team_id}/apps", response_model=apps.AppCreated, status_code=status.HTTP_201_CREATED
 )
-def create_app(team_id: int, body: apps.AppSpec, db: DbSession) -> apps.AppCreated:
+def create_app(
+    team_id: int, body: apps.AppSpec, user: CurrentUser, db: DbSession
+) -> apps.AppCreated:
     """Create (and deploy) an app in the team's Coolify. For a class activity, the
     dashboard calls this once per team with the same form."""
+    team = _team(db, team_id)
     try:
-        return apps.create_app(db, _team(db, team_id), body)
+        return _refreshing(db, user, team, lambda: apps.create_app(db, team, body))
     except Failure as err:
         _raise(err)
 
 
 @router.post("/teams/{team_id}/resources/{kind}/{uuid}/{action}", response_model=ActionResult)
 def resource_action(
-    team_id: int, kind: ResourceKind, uuid: str, action: ResourceAction, db: DbSession
+    team_id: int,
+    kind: ResourceKind,
+    uuid: str,
+    action: ResourceAction,
+    user: CurrentUser,
+    db: DbSession,
 ) -> ActionResult:
     """start / stop / restart, or redeploy (rebuild from scratch, pulling newer images)."""
+    team = _team(db, team_id)
     try:
-        return service.resource_action(db, _team(db, team_id), kind, uuid, action)
+        return _refreshing(
+            db, user, team, lambda: service.resource_action(db, team, kind, uuid, action)
+        )
     except Failure as err:
         _raise(err)
 
@@ -199,9 +224,10 @@ def deployment(team_id: int, uuid: str, db: DbSession) -> DeploymentDetail:
 
 
 @router.post("/teams/{team_id}/deployments/{uuid}/cancel", response_model=ActionResult)
-def cancel_deployment(team_id: int, uuid: str, db: DbSession) -> ActionResult:
+def cancel_deployment(team_id: int, uuid: str, user: CurrentUser, db: DbSession) -> ActionResult:
+    team = _team(db, team_id)
     try:
-        return service.cancel_deployment(db, _team(db, team_id), uuid)
+        return _refreshing(db, user, team, lambda: service.cancel_deployment(db, team, uuid))
     except Failure as err:
         _raise(err)
 
@@ -219,31 +245,37 @@ def list_envs(team_id: int, uuid: str, db: DbSession) -> list[EnvVar]:
     response_model=list[EnvVar],
     status_code=status.HTTP_201_CREATED,
 )
-def create_env(team_id: int, uuid: str, body: EnvWrite, db: DbSession) -> list[EnvVar]:
+def create_env(
+    team_id: int, uuid: str, body: EnvWrite, user: CurrentUser, db: DbSession
+) -> list[EnvVar]:
     team = _team(db, team_id)
     try:
-        service.save_env(db, team, uuid, body, create=True)
+        _refreshing(db, user, team, lambda: service.save_env(db, team, uuid, body, create=True))
         return service.envs(db, team, uuid)
     except Failure as err:
         _raise(err)
 
 
 @router.patch("/teams/{team_id}/applications/{uuid}/envs", response_model=list[EnvVar])
-def update_env(team_id: int, uuid: str, body: EnvWrite, db: DbSession) -> list[EnvVar]:
+def update_env(
+    team_id: int, uuid: str, body: EnvWrite, user: CurrentUser, db: DbSession
+) -> list[EnvVar]:
     """Change a variable's value, found by its key (that's how Coolify updates them)."""
     team = _team(db, team_id)
     try:
-        service.save_env(db, team, uuid, body, create=False)
+        _refreshing(db, user, team, lambda: service.save_env(db, team, uuid, body, create=False))
         return service.envs(db, team, uuid)
     except Failure as err:
         _raise(err)
 
 
 @router.delete("/teams/{team_id}/applications/{uuid}/envs/{env_uuid}", response_model=list[EnvVar])
-def delete_env(team_id: int, uuid: str, env_uuid: str, db: DbSession) -> list[EnvVar]:
+def delete_env(
+    team_id: int, uuid: str, env_uuid: str, user: CurrentUser, db: DbSession
+) -> list[EnvVar]:
     team = _team(db, team_id)
     try:
-        service.delete_env(db, team, uuid, env_uuid)
+        _refreshing(db, user, team, lambda: service.delete_env(db, team, uuid, env_uuid))
         return service.envs(db, team, uuid)
     except Failure as err:
         _raise(err)
@@ -260,18 +292,24 @@ def vulnerabilities(team_id: int, kind: ResourceKind, uuid: str, db: DbSession) 
 
 
 @router.put("/teams/{team_id}/servers/{uuid}/image-scanning", status_code=204)
-def set_image_scanning(team_id: int, uuid: str, body: ImageScanningUpdate, db: DbSession) -> None:
+def set_image_scanning(
+    team_id: int, uuid: str, body: ImageScanningUpdate, user: CurrentUser, db: DbSession
+) -> None:
     """Turn Coolify's automatic image scanning (daily and after deploys) on or off."""
+    team = _team(db, team_id)
     try:
-        service.set_image_scanning(db, _team(db, team_id), uuid, body.enabled)
+        _refreshing(
+            db, user, team, lambda: service.set_image_scanning(db, team, uuid, body.enabled)
+        )
     except Failure as err:
         _raise(err)
 
 
 @router.post("/teams/{team_id}/servers/{uuid}/docker-cleanup", response_model=ActionResult)
-def docker_cleanup(team_id: int, uuid: str, db: DbSession) -> ActionResult:
+def docker_cleanup(team_id: int, uuid: str, user: CurrentUser, db: DbSession) -> ActionResult:
+    team = _team(db, team_id)
     try:
-        return service.docker_cleanup(db, _team(db, team_id), uuid)
+        return _refreshing(db, user, team, lambda: service.docker_cleanup(db, team, uuid))
     except Failure as err:
         _raise(err)
 
@@ -418,6 +456,10 @@ def coolify_api(team_id: int, body: ApiRequest, user: CurrentUser, db: DbSession
     team = _team(db, team_id)
     try:
         code, data = service.client_for(db, team).raw(body.method, body.path, body.body)
+        if is_missing_permission(code, data) and service.can_auto_connect(db, user):
+            # A permission the team's token was made without: make it a new one, retry.
+            service.connect_team(db, team, user)
+            code, data = service.client_for(db, team).raw(body.method, body.path, body.body)
     except Failure as err:
         _raise(err)
     return ApiResponse(status=code, data=data)
@@ -458,8 +500,8 @@ module = ToolModule(
             label="Coolify API token",
             description=(
                 "This team's own token. In Coolify, switch to the team, then Keys & Tokens → "
-                "API tokens. Give it read, read:sensitive, write, and deploy; you must be an "
-                "admin of the Coolify team for logs, environment values, and server patching. "
+                "API tokens. Give it read, read:sensitive, write, deploy, and delete; you must be "
+                "an admin of the Coolify team for logs, environment values, and server patching. "
                 "Coolify's API must be on (Settings → Advanced → API and MCP)."
             ),
             scope=CredentialScope.TEAM,

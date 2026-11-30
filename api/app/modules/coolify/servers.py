@@ -38,10 +38,11 @@ from app.modules.coolify import ssh
 from app.modules.coolify.client import CoolifyClient
 from app.modules.coolify.models import ServerJob
 from app.modules.coolify.service import (
-    JOB_STALE_AFTER,
     CoolifyError,
     client_for,
     connect_team,
+    heartbeat,
+    running_jobs,
 )
 from app.modules.digitalocean import client as digitalocean
 from app.teams.credentials import get_team_credential
@@ -148,14 +149,7 @@ def start(db: Session, team: Team, spec: ServerSetup, user: User) -> ServerJob:
                 status.HTTP_409_CONFLICT,
             )
     marker = f"new:{team.id}"
-    since = datetime.now(UTC) - JOB_STALE_AFTER
-    busy = db.scalar(
-        select(ServerJob).where(
-            ServerJob.server_uuid == marker,
-            ServerJob.status == "running",
-            ServerJob.created_at > since,
-        )
-    )
+    busy = db.scalar(select(ServerJob).where(ServerJob.server_uuid == marker, running_jobs()))
     if busy is not None:
         raise CoolifyError(
             f"{team.name}'s server is already being set up.", status.HTTP_409_CONFLICT
@@ -167,6 +161,7 @@ def start(db: Session, team: Team, spec: ServerSetup, user: User) -> ServerJob:
         kind="setup_server",
         params=spec.model_dump_json(),
         started_by_id=user.id,
+        heartbeat_at=datetime.now(UTC),
     )
     db.add(job)
     db.commit()
@@ -429,14 +424,15 @@ def run(job_id: int) -> None:
             job.log = "\n".join(lines)
             db.commit()
 
-        try:
-            job.result = json.dumps(_setup(db, job, team, user, log))
-            job.status = "succeeded"
-            log("Done.")
-        except (ExternalServiceError, CoolifyError) as err:
-            job.status, job.error = "failed", str(err)
-        except Exception as err:
-            logger.exception("Server setup %s failed", job_id)
-            job.status, job.error = "failed", f"Unexpected error: {err}"
+        with heartbeat(job_id):
+            try:
+                job.result = json.dumps(_setup(db, job, team, user, log))
+                job.status = "succeeded"
+                log("Done.")
+            except (ExternalServiceError, CoolifyError) as err:
+                job.status, job.error = "failed", str(err)
+            except Exception as err:
+                logger.exception("Server setup %s failed", job_id)
+                job.status, job.error = "failed", f"Unexpected error: {err}"
         job.finished_at = datetime.now(UTC)
         db.commit()

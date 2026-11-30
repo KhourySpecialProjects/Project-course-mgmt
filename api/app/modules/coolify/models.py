@@ -33,3 +33,6 @@ class ServerJob(Base):
     started_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Updated every half minute while the job runs; if it stops, the job was interrupted
+    # (the workbench restarted) and doesn't block the server any longer.
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

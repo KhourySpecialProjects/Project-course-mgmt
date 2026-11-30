@@ -1,5 +1,6 @@
 """Filling in students from Linear, Coolify, and GitHub (app/teams/roster.py)."""
 
+import pytest
 from sqlalchemy.orm import Session
 
 from app.teams import roster
@@ -65,3 +66,39 @@ def test_apply_adds_and_fills_in_but_never_overwrites(db: Session) -> None:
     alison = next(m for m in team.members if m.name == "Alison Ye")
     assert alison.github_username == "ali-typed"  # typed by hand: kept
     assert roster.apply(db, team, [person("Kelly Chan", "chan.kelly@northeastern.edu")]) == []
+
+
+def test_only_the_course_orgs_repos_and_never_github_alone(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.credentials.service import save
+    from app.users.models import User
+
+    admin = User(email="ta@example.com", full_name="TA", is_superuser=True, password_hash="x")
+    db.add(admin)
+    db.commit()
+    save(db, user_id=None, key="github_org", value="KhourySpecialProjects", updated_by=admin)
+    db.commit()
+    repos = ["KhourySpecialProjects/ssa-portal", "coollabsio/coolify-examples"]
+    assert roster.course_repos(db, repos) == ["KhourySpecialProjects/ssa-portal"]
+
+    # A contributor found only on GitHub isn't added; one also in Linear gets a username.
+    team = Team(name="Nimbus", links=[], members=[])
+    db.add(team)
+    db.commit()
+    monkeypatch.setattr(
+        roster,
+        "_linear",
+        lambda *a: ([person("Vince Schacknies", "schacknies.v@northeastern.edu")], set()),
+    )
+    monkeypatch.setattr(roster, "_coolify", lambda *a: [])
+    monkeypatch.setattr(
+        roster,
+        "_github",
+        lambda *a: [
+            person("Vince Schacknies", "", "vschac", "github"),
+            person("Andras Bacsai", "andras@example.com", "andrasbacsai", "github"),
+        ],
+    )
+    [found] = roster.discover(db, admin, [team]).values()
+    assert [(p.name, p.github) for p in found] == [("Vince Schacknies", "vschac")]

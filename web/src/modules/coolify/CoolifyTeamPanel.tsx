@@ -241,16 +241,34 @@ export function CoolifyTeamPanel({
             Refresh
           </Button>
           {data.dashboard_url && (
-            <Button
-              component="a"
-              href={data.dashboard_url}
-              target="_blank"
-              rel="noopener noreferrer"
-              variant="light"
-              rightSection={<IconExternalLink size={14} />}
+            // Coolify keeps the current team in its own login session and only switches
+            // it from its team menu: no link can open a particular team. So this copies
+            // the team's Coolify name on the way, ready to pick from that menu.
+            <Tooltip
+              multiline
+              maw={300}
+              label={
+                data.coolify_team
+                  ? `Coolify opens the team you used last. Pick “${data.coolify_team}” in its team menu (top left); clicking copies the name.`
+                  : "Opens the course's Coolify."
+              }
             >
-              Open Coolify
-            </Button>
+              <Button
+                component="a"
+                href={data.dashboard_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                variant="light"
+                rightSection={<IconExternalLink size={14} />}
+                onClick={() => {
+                  if (data.coolify_team) {
+                    navigator.clipboard?.writeText(data.coolify_team).catch(() => {});
+                  }
+                }}
+              >
+                Open Coolify
+              </Button>
+            </Tooltip>
           )}
         </Group>
       </Group>
@@ -280,13 +298,17 @@ export function CoolifyTeamPanel({
         />
       )}
 
-      <TokenCard
-        teamId={teamId}
-        teamName={data.team_name}
-        tokenSet={data.token_set}
-        autoConnect={data.auto_connect}
-        onChange={reload}
-      />
+      {/* Only while there's something to do about the token: none yet, or Coolify can't
+          be read with it. A token missing a newer permission is replaced automatically. */}
+      {(!data.token_set || data.error) && (
+        <TokenCard
+          teamId={teamId}
+          teamName={data.team_name}
+          tokenSet={data.token_set}
+          autoConnect={data.auto_connect}
+          onChange={reload}
+        />
+      )}
 
       {data.error && (
         <Alert color="red" icon={<IconAlertTriangle />} title="Coolify couldn't be reached">

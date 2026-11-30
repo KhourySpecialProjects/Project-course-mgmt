@@ -246,3 +246,49 @@ def test_droplet_names_match_loosely() -> None:
     assert servers._same_name("BeforeDawn", "before-dawn")
     assert servers._same_name("Nimbus", "nimbus")
     assert not servers._same_name("Nimbus", "nimbus-2")
+
+
+def test_unused_images_are_listed_and_only_safe_ones_ticked() -> None:
+    from app.modules.coolify import leftovers
+
+    shell = FakeShell(
+        {
+            "docker ps -aq": (0, "sha256:aaa111\n"),
+            "docker images": (
+                0,
+                "\n".join(
+                    json.dumps(i)
+                    for i in [
+                        {"Repository": "in-use", "Tag": "1", "ID": "aaa111", "Size": "1MB"},
+                        {
+                            "Repository": "anchore/grype",
+                            "Tag": "latest",
+                            "ID": "bbb222",
+                            "Size": "200MB",
+                        },
+                        {
+                            "Repository": "o84ikqlyo1jujefx3aj2gtvs",
+                            "Tag": "abc",
+                            "ID": "ccc333",
+                            "Size": "50MB",
+                        },
+                        {
+                            "Repository": "pbznqvue7hf9rqkv4p3fujjz_backend",
+                            "Tag": "old",
+                            "ID": "ddd444",
+                            "Size": "90MB",
+                        },
+                        {"Repository": "postgres", "Tag": "15", "ID": "eee555", "Size": "300MB"},
+                    ]
+                ),
+            ),
+        }
+    )
+    items = leftovers._unused_images(shell, lambda _: None, {"pbznqvue7hf9rqkv4p3fujjz"})
+    ticked = {i["id"]: i["suggested"] for i in items}
+    assert ticked == {
+        "anchore/grype:latest": True,  # the workbench's scanner
+        "o84ikqlyo1jujefx3aj2gtvs:abc": True,  # an app that no longer exists
+        "pbznqvue7hf9rqkv4p3fujjz_backend:old": False,  # kept to roll back a live app
+        "postgres:15": False,
+    }
