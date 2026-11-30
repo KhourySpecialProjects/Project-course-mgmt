@@ -136,7 +136,7 @@ def _coolify(db: Session) -> list[ToolCheck]:
 
 
 def _digitalocean(db: Session, user: User) -> ToolCheck:
-    from app.modules.coolify import digitalocean
+    from app.modules.digitalocean import client as digitalocean
 
     token = get_user_credential(db, user, "digitalocean_token")
     if token is None:

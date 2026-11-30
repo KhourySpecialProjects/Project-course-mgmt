@@ -43,7 +43,7 @@ Each one acts **as you**, with your own API keys. If a key is missing, the dialo
 | ------ | -------- | ------------------- | ----- |
 | **GitHub** | The team's project repository: the one its Coolify apps deploy from, or else the organization's repo named after the team. | A **private repository** named after the team (*Team Alpha* → `team-alpha`), with a README so it isn't empty. | Your *GitHub personal access token*, and the *GitHub organization* (shared, set once by a superuser). To create repos, your token needs admin rights on the organization; a fine-grained token needs the organization as resource owner with **Administration: read and write**. |
 | **Linear** | The team's Linear team. | A **Linear team** with the same name. Linear picks its short key (the `TEA` in `TEA-12`). | Your *Linear personal API key*. |
-| **Coolify** | The course's Coolify dashboard, noting the team's server (its DigitalOcean droplet and IP address). | Nothing. Servers cost money, so the workbench only finds them. | Your *DigitalOcean API token* (read access to droplets is enough), and the *Coolify dashboard address* (shared, e.g. `https://coolify.cs4535.cloud`). |
+| **Coolify** | The course's Coolify dashboard, noting the team's server (its DigitalOcean droplet and IP address). | Nothing. Servers cost money, so the workbench only finds them. | Your *DigitalOcean API token* (**Tools → DigitalOcean**; read access to droplets is enough), and the *Coolify dashboard address* (shared, e.g. `https://coolify.cs4535.cloud`). |
 | **RepoPulse** | The team's repository page in the course's RepoPulse (health, contributors, commit quality, pull requests). | Nothing. Repositories are added in RepoPulse. | Your *RepoPulse email* and *RepoPulse password*, and the *RepoPulse address* (shared, e.g. `https://repopulse.cs4535.cloud`). |
 
 ### Private Linear teams
@@ -214,7 +214,7 @@ There are two ways:
 | Logic: lookup, *Find links*, creating things | [`api/app/teams/service.py`](../api/app/teams/service.py) |
 | Name matching | [`api/app/core/naming.py`](../api/app/core/naming.py) |
 | The `TeamService` contract a module implements | [`api/app/modules/base.py`](../api/app/modules/base.py) |
-| GitHub / Linear / DigitalOcean / RepoPulse API calls | `api/app/modules/github/client.py`, `linear/client.py`, `coolify/digitalocean.py`, `repopulse/client.py` |
+| GitHub / Linear / DigitalOcean / RepoPulse API calls | `api/app/modules/github/client.py`, `linear/client.py`, `digitalocean/client.py`, `repopulse/client.py` |
 | Dashboard section, card, and dialogs | [`web/src/components/teams/`](../web/src/components/teams/) |
 
 - A link with a `service_id` (`"github"`, ...) belongs to a built-in service; a team can have at most one per service. Its `label` says what it points to. A link with no `service_id` is a custom link; a team can have any number.

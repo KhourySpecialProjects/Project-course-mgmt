@@ -33,7 +33,7 @@ from app.core.naming import best_match
 from app.credentials.service import get_system_credential, get_user_credential
 from app.credentials.spec import CredentialScope, CredentialSpec
 from app.modules.base import CreatedResource, TeamService, ToolModule, ToolStatus, status_for
-from app.modules.coolify import apps, digitalocean, servers, service
+from app.modules.coolify import apps, servers, service
 from app.modules.coolify.schemas import (
     ActionResult,
     ApiRequest,
@@ -55,6 +55,7 @@ from app.modules.coolify.schemas import (
     TeamSecurity,
 )
 from app.modules.coolify.service import CoolifyError
+from app.modules.digitalocean import client as digitalocean
 from app.teams.models import Team
 from app.teams.service import TeamError, get_team, list_teams
 from app.users.models import User
@@ -80,8 +81,13 @@ def find_team_server(db: Session, user: User, team_name: str) -> CreatedResource
     """The team's droplet, linked to the Coolify dashboard; None if no droplet matches."""
     dashboard = get_system_credential(db, "coolify_url")
     token = get_user_credential(db, user, "digitalocean_token")
-    if dashboard is None or token is None:
+    if dashboard is None:
         raise ExternalServiceError("Coolify isn't set up yet.")
+    if token is None:
+        raise ExternalServiceError(
+            "Add your DigitalOcean API token (Tools → DigitalOcean) so the workbench can find "
+            "the team's server."
+        )
     droplets = digitalocean.list_droplets(token)
     droplet = best_match(team_name, droplets, names=lambda d: [d.name, *d.tags])
     if droplet is None:
@@ -432,18 +438,6 @@ module = ToolModule(
             ),
             scope=CredentialScope.SYSTEM,
             placeholder="https://coolify.example.edu",
-        ),
-        CredentialSpec(
-            key="digitalocean_token",
-            label="DigitalOcean API token",
-            description=(
-                "Finds each team's DigitalOcean droplet, the server its Coolify team deploys "
-                "to (droplet:read is enough for that). To set up new team servers from the "
-                "workbench it also needs droplet:create, ssh_key:read, and ssh_key:create."
-            ),
-            scope=CredentialScope.USER,
-            help_url="https://cloud.digitalocean.com/account/api/tokens",
-            placeholder="dop_v1_...",
         ),
         CredentialSpec(
             key=service.ADMIN_TOKEN_KEY,

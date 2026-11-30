@@ -102,7 +102,7 @@ The web container normally runs Next.js's **dev server**: it compiles each page 
 | Fast mode | `make fast` (or `docker compose -f docker-compose.yml -f docker-compose.fast.yml up -d --build web`) |
 | Back to the dev server | `make dev` (or `docker compose up -d --build web`) |
 
-In fast mode pages open in a fraction of a second and the web container uses about 50 MB and almost no CPU. Code changes in `web/` only show up after `make fast` again (it rebuilds, which takes a few minutes). The API and database are the same in both modes.
+In fast mode pages open in a fraction of a second and the web container uses about 50 MB and almost no CPU. Code changes in `web/` only show up after `make fast` again (it rebuilds, which takes a few minutes). The API and database are the same in both modes. Each mode keeps its own image (`course-mgmt-web` and `course-mgmt-web-fast`), so switching back and forth doesn't rebuild the other.
 
 ## Editor setup (optional)
 

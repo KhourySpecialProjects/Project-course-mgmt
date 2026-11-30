@@ -10,6 +10,7 @@
 import {
   IconActivityHeartbeat,
   IconBrandGithub,
+  IconDroplet,
   IconLayoutKanban,
   IconLink,
   IconRocket,
@@ -33,6 +34,7 @@ export const toolModules: ToolModuleEntry[] = [
   { id: "github", name: "GitHub", href: "/tools/github", icon: IconBrandGithub },
   { id: "linear", name: "Linear", href: "/tools/linear", icon: IconLayoutKanban },
   { id: "coolify", name: "Coolify", href: "/tools/coolify", icon: IconRocket, teamPanel: true },
+  { id: "digitalocean", name: "DigitalOcean", href: "/tools/digitalocean", icon: IconDroplet },
   { id: "repopulse", name: "RepoPulse", href: "/tools/repopulse", icon: IconActivityHeartbeat },
   { id: "dns", name: "DNS", href: "/tools/dns", icon: IconWorldWww },
 ];

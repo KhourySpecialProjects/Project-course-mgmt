@@ -159,6 +159,7 @@ def test_tool_status_follows_user_token(
         "github": True,
         "linear": False,
         "coolify": False,
+        "digitalocean": False,
         "repopulse": False,
         "dns": False,
     }

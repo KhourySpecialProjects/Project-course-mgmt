@@ -10,6 +10,8 @@
 
 services:
   web:
+    # Its own image name, so the dev image (used by `make dev`) isn't replaced.
+    image: course-mgmt-web-fast
     build:
       context: ./web
       target: prod

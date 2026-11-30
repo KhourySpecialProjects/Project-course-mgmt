@@ -34,7 +34,7 @@ from app.core.db import SessionLocal
 from app.core.http import ExternalServiceError
 from app.core.naming import slugify
 from app.credentials.service import get_system_credential, get_user_credential
-from app.modules.coolify import digitalocean, ssh
+from app.modules.coolify import ssh
 from app.modules.coolify.client import CoolifyClient
 from app.modules.coolify.models import ServerJob
 from app.modules.coolify.service import (
@@ -43,6 +43,7 @@ from app.modules.coolify.service import (
     client_for,
     connect_team,
 )
+from app.modules.digitalocean import client as digitalocean
 from app.teams.credentials import get_team_credential
 from app.teams.models import Team, TeamLink
 from app.users.models import User

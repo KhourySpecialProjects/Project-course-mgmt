@@ -1,7 +1,7 @@
 "use client";
 
-import { Alert, Anchor, Button, Skeleton, Text } from "@mantine/core";
-import { IconAlertTriangle, IconCircleCheck } from "@tabler/icons-react";
+import { Alert, Button, Skeleton, Text } from "@mantine/core";
+import { IconAlertTriangle } from "@tabler/icons-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
@@ -10,7 +10,7 @@ import { api } from "@/lib/api";
 import { apiKeysPath } from "@/lib/paths";
 import type { ToolStatus } from "@/lib/types";
 
-/** Shows whether a tool module is configured, using GET /api/tools/<id>/status. */
+/** Says what a tool still needs (GET /api/tools/<id>/status); nothing once it's configured. */
 export function ToolStatusAlert({ toolId }: { toolId: string }) {
   const { user } = useAuth();
   const [status, setStatus] = useState<ToolStatus | null>(null);
@@ -36,14 +36,9 @@ export function ToolStatusAlert({ toolId }: { toolId: string }) {
     status.missing_user_credentials.length > 0 ||
     (user?.is_superuser && status.missing_system_credentials.length > 0);
 
-  return status.configured ? (
-    <Alert color="teal" icon={<IconCircleCheck />} title="Configured">
-      {status.message}{" "}
-      <Anchor href="#api-keys" size="sm">
-        Change its API keys
-      </Anchor>
-    </Alert>
-  ) : (
+  // Nothing to say once it's set up: the keys' SAVED badges show that.
+  if (status.configured) return null;
+  return (
     <Alert color="yellow" icon={<IconAlertTriangle />} title="Not configured yet">
       <Text size="sm">{status.message}</Text>
       {canAddMissing && (

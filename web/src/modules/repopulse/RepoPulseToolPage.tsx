@@ -11,10 +11,6 @@ export function RepoPulseToolPage() {
       toolId="repopulse"
       title="RepoPulse"
       intro="Each team card gets a RepoPulse button that opens the team's repository in RepoPulse: health, contributors, commit quality, and pull requests. Add your RepoPulse email and password, then use Find links on a team card. The workbench only reads from RepoPulse."
-      planned={[
-        "Show each team's repository health and contributor balance on its page",
-        "Flag teams whose activity has stalled",
-      ]}
     />
   );
 }

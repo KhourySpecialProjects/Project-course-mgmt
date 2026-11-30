@@ -10,12 +10,6 @@ export function GitHubToolPage() {
       toolId="github"
       title="GitHub"
       intro="Bulk setup and an overview of the course's GitHub organization."
-      planned={[
-        "Create project repos in bulk from a template, with branch protection and labels",
-        "Create teams and add students from a roster CSV",
-        "Give teams access to their project repos",
-        "Org overview: repos, teams, members, and pending invitations",
-      ]}
     />
   );
 }
