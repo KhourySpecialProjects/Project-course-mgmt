@@ -89,11 +89,11 @@ If a team can't be matched, or you'd rather not use an admin token, paste a toke
 
 | Area | Actions |
 | ---- | ------- |
-| Apps, databases, services | See status and where each runs (project / environment). **Redeploy** (apps: a fresh build without cache, pulling newer base images; services: pull the latest images), **restart**, **stop**, **start**. |
+| Apps, databases, services | See status and where each runs (project / environment). **Redeploy** (apps: a fresh build without cache, pulling newer base images; services: pull the latest images), **restart**, **stop**, **start**. Coolify runs these in order, so **Stop** first cancels a deploy or restart that's still going (which would otherwise start the app again); pressing anything else while one is in progress says to wait. |
 | Apps | **Logs** (last 500 lines), **deployments** with each one's log (and cancel a running one), **environment variables** (view, add, change, delete; locked values stay hidden). Redeploy afterwards for changes to take effect. |
 | Security | Each resource's verdict from Coolify's image scans (*Update now*, *Update available*, *No fix yet*, *OK*) with critical/high/medium counts and known-exploited flags, and the full list of findings (package, version, fixed-in version, advisory). *Update now* on an app redeploys it, which is usually what fixes it. Problems in the team's own code or dependencies have to be fixed in their repository. |
 | Anything else | **Advanced: Coolify API** at the bottom of the panel calls any route of the team's Coolify API with its token, the same routes Coolify's MCP uses: backups, rollbacks, scheduled tasks, domains, and so on, with examples that fill in the team's real ids. Reading is open to any logged-in user; anything other than GET needs a superuser and asks first. |
-| Servers | **Auto image scans** on/off (Coolify then scans after each deploy and daily). **Check for updates** and **Install security updates** (or all updates) for the server's system packages. **Scan containers now** runs Grype, the scanner Coolify uses, on every running image. **Docker cleanup** frees disk space. |
+| Servers | **Auto image scans** on/off (Coolify then scans after each deploy and daily). **Check for updates** and **Install security updates** (or all updates) for the server's system packages. **Scan containers now** runs Grype, the scanner Coolify uses, on every running image. **Docker cleanup** frees disk space. **Proxy** views or changes the server's Traefik (see below). |
 
 ### New app (one team, or a whole class activity)
 
@@ -122,6 +122,12 @@ Anything that already exists is reused, so running it again after a problem pick
 *Find leftovers* (a server's ⋯ menu on the Coolify tab) scans the server over SSH, only reading, for what's taking space or clutter: **unused Docker networks**, **stopped containers and compose stacks** that aren't Coolify apps, **unused volumes**, **unused images** (the scanner's and those of Coolify apps that no longer exist are ticked; images Coolify keeps to roll back an existing app never are), and anything **Dokploy** left behind (its containers, swarm services, networks, volumes, and `/etc/dokploy`), plus Docker's disk use. Suggested items are ticked; anything that belongs to a Coolify app or service that still exists never is, and volumes (which may hold data) never are. Superusers can **Remove selected**: each item is checked again on the server first, so nothing the scan didn't find is ever removed. *Also remove unused networks in Coolify's daily cleanup* turns that on in Coolify's own scheduled cleanup. If Dokploy left Docker swarm mode on, the scan says so and how to turn it off.
 
 Server updates and *Scan containers now* aren't available through Coolify's API, so the workbench logs in to the team's server over SSH **with the key Coolify keeps for it**. The key is read through the team's token (which is why that needs read:sensitive) and never stored. These run in the background and the page follows their progress. Only apt-based servers (Ubuntu/Debian) can be updated. If Docker is updated, the team's containers restart briefly. **Servers are never rebooted automatically**; the panel shows when one needs a reboot.
+
+### Proxy (Traefik)
+
+**Proxy** on a server card shows the server's proxy (the Traefik container Coolify runs in front of every app on it): whether it's running, the Traefik version in its configuration, the newest Traefik release, and the configuration itself. Superusers can edit it: **Use Traefik v3.x** switches the image to the newest version in one click, **Save** stores it (it takes effect on the next restart), **Save and restart** applies it, and **Restart proxy** restarts it as is. Every save keeps the configuration it replaced, so **Undo last change** puts it back and restarts (for example if a new Traefik version doesn't start). The dialog follows the restart until the proxy reports running again. A restart makes all of the team's apps on that server unreachable for a few seconds.
+
+**Check sites** (also run automatically after a restart) lists the containers the proxy routes to, read over SSH: whether Traefik serves each (it leaves out containers that aren't running, whose health check is failing, or that aren't on one of the proxy's Docker networks), what each site answers (asked from the server, as a visitor would), whether it gets Traefik's default certificate (meaning Traefik has no route for it and Coolify's catch-all answers 503), and, from the proxy's access log, the site's last few answers and its **last good answer**, so you can tell whether a site worked before a change. Only the time, status and route are read from the access log, never visitors' addresses. **Proxy logs** shows Traefik's own log, which says why it can't route a site (for example `port is missing`, when an app sets no port). This goes through Coolify's API (the team token needs read:sensitive to see the configuration, and write to change it).
 
 ## Students and the team page
 
@@ -184,7 +190,7 @@ The course domain's DNS (`cs4535.cloud`) is hosted at **DreamHost**. **Tools →
 
 ## Report
 
-**Report** (sidebar) has **Run tool checks**, a live, read-only test of each integration with your keys (GitHub, including whether it can read private repos; Linear; Coolify's API and its **MCP** endpoint; DigitalOcean; RepoPulse; DNS), and **Write report**, a Markdown write-up of the whole course for professors: the tool checks, the last weekly upkeep, and for every team its students, links, apps and servers, GitHub activity, Linear progress, and upkeep findings. **Copy** or **Download .md** to share it.
+**Report** (sidebar) has **Run tool checks**, a live, read-only test of each integration with your keys (a team that simply isn't connected to Coolify yet is mentioned, not counted as a problem) (GitHub, including whether it can read private repos; Linear; Coolify's API and its **MCP** endpoint; DigitalOcean; RepoPulse; DNS), and **Write report**, a Markdown write-up of the whole course for professors: the tool checks, the last weekly upkeep, and for every team its students, links, apps and servers, GitHub activity, Linear progress, and upkeep findings. **Copy** or **Download .md** to share it.
 
 ## How names are matched
 
@@ -241,6 +247,8 @@ There are two ways:
 | `POST /api/tools/coolify/teams/{id}/setup-server` | Set up the team's server (background job; superusers) |
 | `POST /api/tools/coolify/teams/{id}/servers/{uuid}/jobs` `{"kind": "leftovers_scan"}` | Find leftovers (background job) |
 | `POST /api/tools/coolify/teams/{id}/servers/{uuid}/leftovers/remove` | Remove picked leftovers (superusers) |
+| `GET/PUT /api/tools/coolify/teams/{id}/servers/{uuid}/proxy`, `POST .../proxy/restart`, `POST .../proxy/undo` | The server's proxy (Traefik): view; save (optionally restarting), restart, undo the last change (changes: superusers) |
+| `GET .../proxy/sites`, `GET .../proxy/logs` | What the proxy routes and whether each site answers (with access-log history); the proxy's own log (read over SSH) |
 | `GET/POST /api/tools/dns/records`, `POST /api/tools/dns/records/remove` | DNS records (changes: superusers) |
 | `GET/PUT /api/upkeep`, `POST /api/upkeep/run`, `GET /api/upkeep/runs/{id}`, `GET /api/upkeep/latest` | Weekly upkeep (changes: superusers) |
 | `GET /api/reports/checks`, `GET /api/reports/course` | Tool checks and the course report |

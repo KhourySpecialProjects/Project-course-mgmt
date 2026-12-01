@@ -34,7 +34,7 @@ from app.core.naming import best_match
 from app.credentials.service import get_system_credential, get_user_credential
 from app.credentials.spec import CredentialScope, CredentialSpec
 from app.modules.base import CreatedResource, TeamService, ToolModule, ToolStatus, status_for
-from app.modules.coolify import apps, servers, service
+from app.modules.coolify import apps, proxy, servers, service
 from app.modules.coolify.client import MissingPermissionError, is_missing_permission
 from app.modules.coolify.schemas import (
     ActionResult,
@@ -401,6 +401,77 @@ def set_cleanup_settings(
         ),
         delete_unused_volumes=bool(saved.get("delete_unused_volumes", body.delete_unused_volumes)),
     )
+
+
+class ProxySaved(BaseModel):
+    proxy: proxy.ProxyInfo
+    message: str
+
+
+@router.get("/teams/{team_id}/servers/{uuid}/proxy", response_model=proxy.ProxyInfo)
+def get_proxy(team_id: int, uuid: str, db: DbSession) -> proxy.ProxyInfo:
+    """The server's proxy (Traefik): status, configuration, and the newest Traefik."""
+    try:
+        return proxy.info(db, _team(db, team_id), uuid)
+    except Failure as err:
+        _raise(err)
+
+
+@router.put("/teams/{team_id}/servers/{uuid}/proxy", response_model=ProxySaved)
+def save_proxy(
+    team_id: int, uuid: str, body: proxy.ProxyWrite, user: CurrentSuperuser, db: DbSession
+) -> ProxySaved:
+    """Save a new proxy configuration (superusers), optionally restarting the proxy.
+    The configuration it replaces is kept, for Undo."""
+    try:
+        info, message = proxy.save(
+            db, _team(db, team_id), uuid, body.configuration, user, restart=body.restart
+        )
+    except Failure as err:
+        _raise(err)
+    return ProxySaved(proxy=info, message=message)
+
+
+@router.post("/teams/{team_id}/servers/{uuid}/proxy/undo", response_model=ProxySaved)
+def undo_proxy(
+    team_id: int, uuid: str, user: CurrentSuperuser, db: DbSession, restart: bool = True
+) -> ProxySaved:
+    """Put back the configuration the last change replaced (superusers), and restart."""
+    try:
+        info, message = proxy.undo(db, _team(db, team_id), uuid, user, restart=restart)
+    except Failure as err:
+        _raise(err)
+    return ProxySaved(proxy=info, message=message)
+
+
+@router.get("/teams/{team_id}/servers/{uuid}/proxy/sites", response_model=proxy.ProxySites)
+def proxy_sites(team_id: int, uuid: str, db: DbSession) -> proxy.ProxySites:
+    """The containers the proxy routes to (read over SSH), whether Traefik serves each,
+    and what their sites answer. For checking things after changing the proxy."""
+    try:
+        return proxy.sites(db, _team(db, team_id), uuid)
+    except Failure as err:
+        _raise(err)
+
+
+@router.get("/teams/{team_id}/servers/{uuid}/proxy/logs", response_model=proxy.ProxyLogs)
+def proxy_logs(
+    team_id: int, uuid: str, db: DbSession, lines: int = Query(200, ge=10, le=2000)
+) -> proxy.ProxyLogs:
+    """The proxy container's log (read over SSH): why Traefik can't route a site."""
+    try:
+        return proxy.logs(db, _team(db, team_id), uuid, lines)
+    except Failure as err:
+        _raise(err)
+
+
+@router.post("/teams/{team_id}/servers/{uuid}/proxy/restart", response_model=ActionResult)
+def restart_proxy(team_id: int, uuid: str, user: CurrentSuperuser, db: DbSession) -> ActionResult:
+    """Restart the server's proxy (superusers). The team's apps blip while it restarts."""
+    try:
+        return ActionResult(message=proxy.restart(db, _team(db, team_id), uuid))
+    except Failure as err:
+        _raise(err)
 
 
 @router.get("/server-options", response_model=servers.ServerOptions)

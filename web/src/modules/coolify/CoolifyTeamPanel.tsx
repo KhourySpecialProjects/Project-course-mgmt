@@ -39,6 +39,7 @@ import {
   IconPlayerPlay,
   IconPlayerStop,
   IconRefresh,
+  IconRoute,
   IconServer,
   IconSearch,
   IconRocket,
@@ -54,6 +55,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@/components/AuthProvider";
 import { LeftoversView } from "@/modules/coolify/Leftovers";
 import { NewAppDialog } from "@/modules/coolify/NewAppDialog";
+import { ProxyDialog } from "@/modules/coolify/ProxyDialog";
 import { SetupServerDialog } from "@/modules/coolify/SetupServerDialog";
 import { api } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
@@ -619,6 +621,7 @@ function ServerCard({
   const [job, setJob] = useState<ServerJob | null>(server.running_job);
   const [shownJob, setShownJob] = useState<ServerJob | null>(null);
   const [scanning, setScanning] = useState(server.image_scanning);
+  const [proxyOpen, setProxyOpen] = useState(false);
   const check = server.last_patch_check;
   const securityCount = check?.result?.security_count ?? 0;
 
@@ -750,6 +753,14 @@ function ServerCard({
           >
             Check for updates
           </Button>
+          <Button
+            size="xs"
+            variant="default"
+            leftSection={<IconRoute size={14} />}
+            onClick={() => setProxyOpen(true)}
+          >
+            Proxy
+          </Button>
           <Button.Group>
             <Button
               size="xs"
@@ -821,6 +832,9 @@ function ServerCard({
             <JobDetails job={shownJob} />
           ))}
       </Modal>
+      {proxyOpen && (
+        <ProxyDialog teamId={teamId} server={server} onClose={() => setProxyOpen(false)} />
+      )}
     </Card>
   );
 }

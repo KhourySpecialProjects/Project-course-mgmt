@@ -200,6 +200,7 @@ def test_refused_address_names_the_ip_to_allow(
 def test_resource_actions(staff: TestClient, fake_http: FakeHttp) -> None:
     team = _setup(staff)
     base = f"/api/tools/coolify/teams/{team['id']}/resources"
+    fake_http.on("GET", f"{C}/deployments/applications/app1?take=5", {"deployments": []})
     fake_http.on(
         "POST",
         f"{C}/applications/app1/start?force=true",
@@ -232,6 +233,7 @@ def test_resource_actions(staff: TestClient, fake_http: FakeHttp) -> None:
 
 def test_actions_need_the_right_token_permissions(staff: TestClient, fake_http: FakeHttp) -> None:
     team = _setup(staff)
+    fake_http.on("GET", f"{C}/deployments/applications/app1?take=5", {"deployments": []})
     fake_http.on(
         "POST",
         f"{C}/applications/app1/stop",
@@ -874,3 +876,30 @@ def test_scan_output_with_extra_messages_still_reads() -> None:
     noisy = f"Unable to find image locally\n{report}\nsome trailing message {{not json"
     assert ssh._first_json_object(noisy) == {"matches": []}
     assert ssh._first_json_object("no json here") is None
+
+
+def test_stop_cancels_a_restart_still_running_and_others_wait(
+    staff: TestClient, fake_http: FakeHttp
+) -> None:
+    team = _setup(staff)
+    base = f"/api/tools/coolify/teams/{team['id']}/resources"
+    fake_http.on(
+        "GET",
+        f"{C}/deployments/applications/app1?take=5",
+        {"deployments": [{"deployment_uuid": "d1", "status": "in_progress"}]},
+    )
+    fake_http.on("POST", f"{C}/deployments/d1/cancel", {"message": "Deployment cancelled."})
+    fake_http.on("POST", f"{C}/applications/app1/stop", {"message": "Stopping."})
+
+    # Stop means stop: the restart still running would otherwise start it again.
+    r = staff.post(f"{base}/applications/app1/stop")
+    assert r.status_code == 200, r.text
+    methods = [(m, u.split("/api/v1")[1]) for m, u, *_ in fake_http.calls if "coolify.test" in u]
+    assert ("POST", "/deployments/d1/cancel") in methods
+    assert methods.index(("POST", "/deployments/d1/cancel")) < methods.index(
+        ("POST", "/applications/app1/stop")
+    )
+    # Anything else waits its turn, with a clear message.
+    r = staff.post(f"{base}/applications/app1/restart")
+    assert r.status_code == 409
+    assert "still in progress" in r.json()["detail"]

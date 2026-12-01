@@ -175,7 +175,8 @@ export type ServerJobKind =
   | "image_scan"
   | "leftovers_scan"
   | "leftovers_remove"
-  | "setup_server";
+  | "setup_server"
+  | "proxy_config";
 
 /** Coolify's image-scan verdict, as its Security tab shows it. */
 export interface SecurityInfo {
@@ -292,6 +293,83 @@ export interface CoolifyOverview {
 export interface CoolifyActionResult {
   message: string;
   deployment_uuid: string | null;
+}
+
+/** A team server's proxy (Traefik), from GET .../servers/{uuid}/proxy. */
+export interface ProxyInfo {
+  type: string | null;
+  status: string | null;
+  /** The proxy's docker compose file; null if the token can't read it. */
+  configuration: string | null;
+  /** The Traefik image tag in the configuration, e.g. "v3.7". */
+  traefik: string | null;
+  /** The newest stable Traefik release (e.g. "v3.8.0") and its minor tag ("v3.8"). */
+  latest: string | null;
+  latest_minor: string | null;
+  /** The last change saved from the workbench. */
+  last_change: {
+    at: string;
+    by: string | null;
+    replaced_traefik: string | null;
+    can_undo: boolean;
+  } | null;
+}
+
+export interface ProxySaved {
+  proxy: ProxyInfo;
+  message: string;
+}
+
+/** A site a container serves, as asked from the server itself. */
+export interface ProxySite {
+  host: string;
+  /** Whether it has an https route (else it's asked over plain http). */
+  https: boolean;
+  /** HTTP status; null if it didn't answer. */
+  status: number | null;
+  /** False when it gets Traefik's default certificate (no route for the site). */
+  cert_ok: boolean | null;
+  /** From the proxy's access log: the last few answers, and the last good one. */
+  recent: ProxyVisit[];
+  last_ok: ProxyVisit | null;
+}
+
+/** The proxy container's own log, from GET .../proxy/logs. */
+export interface ProxyLogs {
+  logs: string;
+}
+
+/** One answer from the proxy's access log. */
+export interface ProxyVisit {
+  at: string;
+  status: number;
+  /** The Traefik route that answered; "catchall@file" means it had none for the site. */
+  router: string | null;
+}
+
+/** A container the proxy routes to, from GET .../proxy/sites. */
+export interface RoutedContainer {
+  name: string;
+  app: string | null;
+  state: string;
+  /** healthy / unhealthy / starting; null without a health check. */
+  health: string | null;
+  failing_streak: number | null;
+  started_at: string | null;
+  /** Whether it shares a Docker network with the proxy (null if unknown). */
+  on_proxy_network: boolean | null;
+  /** Its networks the proxy isn't on. */
+  missing_networks: string[];
+  /** Whether Traefik can send it traffic (running, healthy, on the proxy's network). */
+  served: boolean;
+  sites: ProxySite[];
+}
+
+export interface ProxySites {
+  containers: RoutedContainer[];
+  proxy_networks: string[];
+  /** How far back the proxy's access log goes. */
+  log_since: string | null;
 }
 
 export interface CoolifyDeployment {

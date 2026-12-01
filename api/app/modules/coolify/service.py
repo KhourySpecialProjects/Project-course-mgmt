@@ -309,6 +309,24 @@ def resource_action(
     db: Session, team: Team, kind: ResourceKind, uuid: str, action: str
 ) -> ActionResult:
     client = client_for(db, team)
+    if kind == "applications":
+        # Coolify queues deploys and restarts and runs them in order, so a Stop pressed
+        # while a restart is still running would be undone by it. Stop cancels whatever is
+        # still queued or running first; anything else waits its turn.
+        busy = [
+            d
+            for d in client.deployments(uuid, take=5)
+            if str(d.get("status")) in ("queued", "in_progress")
+        ]
+        if busy and action == "stop":
+            for d in busy:
+                client.cancel_deployment(str(d.get("deployment_uuid") or d.get("uuid")))
+        elif busy:
+            raise CoolifyError(
+                "A deploy or restart of this app is still in progress. Wait for it to finish "
+                "(or cancel it under Deployments), then try again.",
+                status.HTTP_409_CONFLICT,
+            )
     if action == "redeploy":
         # Applications rebuild from scratch (newer base images); services pull the
         # latest images; databases restart.

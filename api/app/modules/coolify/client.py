@@ -12,6 +12,7 @@ Token permissions (chosen when the token is created in Coolify):
     deploy          deploy, start, stop, restart, cancel, Docker cleanup
 """
 
+import base64
 from typing import Any, Literal
 from urllib.parse import urlencode, urlsplit
 
@@ -187,6 +188,20 @@ class CoolifyClient:
         self._dict(
             "PATCH", f"/servers/{uuid}/cloudflare-tunnel", body={"is_cloudflare_tunnel": enabled}
         )
+
+    def proxy(self, uuid: str) -> dict[str, Any]:
+        """The server's proxy: type, status, and (with read:sensitive) its configuration."""
+        return self._dict("GET", f"/servers/{uuid}/proxy")
+
+    def save_proxy_configuration(self, uuid: str, configuration: str) -> dict[str, Any]:
+        # Coolify wants multi-line compose files base64-encoded.
+        encoded = base64.b64encode(configuration.encode()).decode()
+        return self._dict(
+            "PUT", f"/servers/{uuid}/proxy/configuration", body={"configuration": encoded}
+        )
+
+    def restart_proxy(self, uuid: str) -> dict[str, Any]:
+        return self._dict("POST", f"/servers/{uuid}/proxy/restart", timeout=60)
 
     def cleanup_settings(self, uuid: str) -> dict[str, Any]:
         return self._dict("GET", f"/servers/{uuid}/docker-cleanup")

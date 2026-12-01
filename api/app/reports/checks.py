@@ -77,8 +77,16 @@ def _coolify(db: Session) -> list[ToolCheck]:
     if dashboard is None:
         return [ToolCheck(tool="Coolify", outcome="not_set_up", detail="No dashboard address.")]
     teams = list(db.scalars(select(Team).order_by(Team.name)))
+    from app.modules.coolify.service import TOKEN_KEY
+    from app.teams.credentials import get_team_credential
+
     connected, failed, client = 0, [], None
+    # A team without a Coolify token just isn't connected yet (e.g. one added a moment
+    # ago); only a token Coolify refuses, or Coolify being unreachable, is a problem.
+    not_yet = [t.name for t in teams if get_team_credential(db, t.id, TOKEN_KEY) is None]
     for team in teams:
+        if team.name in not_yet:
+            continue
         try:
             c = client_for(db, team)
             c.team()
@@ -86,15 +94,18 @@ def _coolify(db: Session) -> list[ToolCheck]:
             client = client or c
         except (CoolifyError, ExternalServiceError) as err:
             failed.append(f"{team.name}: {err}")
+    waiting = f" Not connected yet: {', '.join(not_yet)}." if not_yet else ""
     if client is None:
         detail = failed[0] if failed else "No team is connected yet."
-        return [ToolCheck(tool="Coolify API", outcome="problem", detail=detail)]
+        outcome: Outcome = "problem" if failed else "not_set_up"
+        return [ToolCheck(tool="Coolify API", outcome=outcome, detail=detail + waiting)]
     version = client.raw("GET", "/version")[1]
     api = ToolCheck(
         tool="Coolify API",
         outcome="ok" if not failed else "problem",
-        detail=f"Version {version}; {connected} of {len(teams)} teams connected"
-        + (f". {'; '.join(failed[:2])}" if failed else "."),
+        detail=f"Version {version}; {connected} of {len(teams) - len(not_yet)} teams answer"
+        + (f". {'; '.join(failed[:2])}" if failed else ".")
+        + waiting,
     )
     # The MCP endpoint: a hello (initialize) only.
     hello = {

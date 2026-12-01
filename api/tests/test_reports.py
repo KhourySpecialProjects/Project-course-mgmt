@@ -2,6 +2,7 @@
 
 from fastapi.testclient import TestClient
 
+from tests.conftest import FakeHttp
 from tests.test_teams import _create_team
 
 
@@ -30,3 +31,20 @@ def test_course_report_lists_every_team(staff: TestClient) -> None:
     assert "### Before Dawn" in md
     assert "**Students:** Alison Ye" in md
     assert "Hasn't run yet" in md
+
+
+def test_a_team_not_yet_on_coolify_isnt_a_coolify_problem(
+    staff: TestClient, fake_http: FakeHttp
+) -> None:
+    from tests.test_coolify_panel import _fake_coolify, _setup
+
+    _setup(staff)  # a connected team
+    _fake_coolify(fake_http)
+    fake_http.on("GET", "https://coolify.test/api/v1/version", "4.7.10")
+    fake_http.on(
+        "POST", "https://coolify.test/mcp", {"result": {"serverInfo": {"name": "coolify"}}}
+    )
+    _create_team(staff, "Brand New")  # just added, no Coolify yet
+    checks = {c["tool"]: c for c in staff.get("/api/reports/checks").json()}
+    assert checks["Coolify API"]["outcome"] == "ok", checks["Coolify API"]
+    assert "Not connected yet: Brand New." in checks["Coolify API"]["detail"]

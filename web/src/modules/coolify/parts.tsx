@@ -102,6 +102,7 @@ export const JOB_LABELS: Record<string, string> = {
   leftovers_scan: "Leftovers scan",
   leftovers_remove: "Removing leftovers",
   setup_server: "Server setup",
+  proxy_config: "Proxy change",
 };
 
 /** Keeps a running job up to date until it finishes, then calls onDone once. */
