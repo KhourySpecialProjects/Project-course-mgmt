@@ -1,0 +1,23 @@
+# Fast mode: runs the web app from its production build instead of the dev server.
+#
+#   make fast        (or: docker compose -f docker-compose.yml -f docker-compose.fast.yml up -d --build web)
+#   make dev         (back to the dev server, which reloads as you edit)
+#
+# Pages open instantly (nothing is compiled when you visit them), the JavaScript is
+# smaller, and nothing polls your files, so the web container uses a fraction of the
+# CPU and memory. Code changes need `make fast` again to show up. The API and
+# database run exactly as in docker-compose.yml.
+
+services:
+  web:
+    # Its own image name, so the dev image (used by `make dev`) isn't replaced.
+    image: course-mgmt-web-fast
+    build:
+      context: ./web
+      target: prod
+      args:
+        API_INTERNAL_URL: http://api:8000
+    environment:
+      API_INTERNAL_URL: http://api:8000
+    # No source mounts: the image already contains the built app.
+    volumes: !reset []
